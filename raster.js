@@ -1,0 +1,54 @@
+// Render recorded normalized points in an isolated Chromium page.
+({strokes, char}) => {
+    const middle = (a,b) => a.map((v,i) => (v+b[i])/2);
+    const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+    let turns = 0, reversal = 0;
+    function raster(fixed) {
+        const ctx = surface(256);
+        function dot(x,y,radius) {
+            ctx.beginPath();
+            ctx.arc(x,y,radius,0,2*Math.PI);
+            ctx.fill();
+        }
+        for (const stroke of strokes) {
+            const points = stroke.map(p => [256*p.x,256*p.y,256*(fixed || p.width)]);
+            if (!points.length) continue;
+            let from = points[0], last, direction = [0,0], turn = 0;
+            if (points.length === 1) {
+                dot(from[0],from[1],Math.max(1.2,from[2]/2));
+                continue;
+            }
+            for (let i=1; i<points.length; i++) {
+                const end = i+1 === points.length;
+                const to = end ? points[i] : middle(points[i], points[i+1]);
+                const control = end ? middle(from,to) : points[i];
+                const length = distance(from,control)+distance(control,to);
+                const w0 = Math.max(1.5, from[2]), w1 = Math.max(1.5, to[2]);
+                const count = Math.max(1,Math.ceil(length/Math.max(.9,.22*Math.min(w0,w1))));
+                for (let j=0; j<=count; j++) {
+                    const t = j/count, s = 1-t;
+                    const coord = k => s*s*from[k]+2*s*t*control[k]+t*t*to[k];
+                    const x = coord(0), y = coord(1);
+                    dot(x,y,Math.max(.8,(w0+(w1-w0)*t)/2));
+                    if (!fixed) continue;
+                    if (!last) last = [x,y];
+                    const dx = x-last[0], dy = y-last[1], len = Math.hypot(dx,dy);
+                    if (len < 5) continue;
+                    const next = (direction[0]*dy-direction[1]*dx)/len;
+                    reversal += Math.max(0,-next*turn-.04);
+                    turns++;
+                    direction = [dx/len,dy/len];
+                    last = [x,y];
+                    turn = next;
+                }
+                from = to;
+            }
+        }
+        return normalize(ctx,104);
+    }
+    const ref = render(char,'"Bimoji Klee"',104);
+    const ink = raster(null), path = raster(.029);
+    const pack = item => ({...item, pixels:Array.from(item.pixels)});
+    return {ref:pack(ref), ink:pack(ink), path:pack(path),
+            wobble:Math.min(.32,2*Math.max(0,reversal/Math.max(12,turns)-.007))};
+}

@@ -22,6 +22,9 @@ RENDER = """
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(char, 128, 135.68);
+        return normalize(ctx, side, n);
+    }
+    function normalize(ctx, side, n=128) {
         let left = 256, top = 256, right = 0, bottom = 0;
         alpha(ctx).forEach((a, i) => {
             if (a <= 20) return;
@@ -37,7 +40,7 @@ RENDER = """
         const out = surface(n);
         out.drawImage(ctx.canvas, left, top, w, h, (n-w*scale)/2, (n-h*scale)/2,
                       w*scale, h*scale);
-        return {pixels:alpha(out), bounds:[w,h]};
+        return {pixels:alpha(out), bounds:[w,h], origin:[left,top]};
     }
 """
 

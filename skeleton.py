@@ -1,0 +1,138 @@
+"""Compare normalized 128px glyphs by centerline geometry."""
+import math
+
+import numpy as np
+from scipy.ndimage import correlate
+from scipy.spatial import cKDTree
+
+
+def thin(mask):
+    """Zhang-Suen thinning, alternating the two deletion rules."""
+    ink = mask >= .45
+    ink[[0, -1], :] = ink[:, [0, -1]] = False
+    while True:
+        count = ink.sum()
+        for second in (False, True):
+            padded = np.pad(ink, 1)
+            neighbors = [padded[1+dy:129+dy, 1+dx:129+dx] for dy, dx in
+                         [(-1,0), (-1,1), (0,1), (1,1), (1,0), (1,-1), (0,-1), (-1,-1)]]
+            n, e, s, w = neighbors[::2]
+            keep = n & w & (e | s) if second else s & e & (n | w)
+            degree = sum(neighbors)
+            transitions = sum(p & ~neighbors[i-1] for i, p in enumerate(neighbors))
+            ink &= keep | (degree < 2) | (degree > 6) | (transitions != 1)
+        if count == ink.sum():
+            return ink
+
+
+def features(mask):
+    pixels = thin(mask)
+    y, x = np.nonzero(pixels)
+    dy, dx = np.mgrid[-5:6, -5:6]
+    disk = dx*dx + dy*dy <= 25
+
+    def moment(kernel):
+        return correlate(pixels.astype(float), kernel*disk, mode="constant")[pixels]
+
+    xx, yy, xy = moment(dx*dx), moment(dy*dy), moment(dx*dy)
+    total = np.maximum(xx+yy, 1)
+    u, v = (xx-yy)/total, 2*xy/total
+    weight = (1+.28*v*v)*np.minimum(1, 140/total)
+    return np.column_stack((x-64, y-64, u, v, weight))
+
+
+def compare_points(a, b):
+    scale = np.array([1, 1, 5, 5])
+    distance = cKDTree(b[:, :4]*scale).query(a[:, :4]*scale)[0]
+    error = np.minimum(distance**2, 400)
+    values = [1/(1+error/94), np.clip((error-72)/90, 0, 1), np.clip((error-170)/100, 0, 1)]
+    return np.average(values, weights=a[:, 4], axis=1)
+
+
+def crossings(mask):
+    counts = []
+    for axis in (0, 1):
+        runs = np.diff((mask > .4).astype(int), axis=axis) == 1
+        counts.extend(runs.sum(axis=axis).reshape(8, 16).sum(axis=1))
+    return np.array(counts)
+
+
+def bars(points):
+    groups = []
+    for x, y, u, _, _ in points:
+        if u < .6:
+            continue
+        height = y + .06*x
+        for line in groups:
+            if abs(line[0]-height) < 6:
+                line[1] += 1
+                line[0] += (height-line[0])/line[1]
+                line[2], line[3] = min(x, line[2]), max(x, line[3])
+                break
+        else:
+            groups.append([height, 1, x, x])
+    return sorted((h, r-l) for h, n, l, r in groups if r-l >= 30 and n > .45*(r-l))
+
+
+def bar_loss(a, b):
+    def nearest(line, lines):
+        return min((v for v in lines if abs(v[0]-line[0]) < 10),
+                   key=lambda v: abs(v[0]-line[0]), default=None)
+
+    left, right = bars(a), bars(b)
+    penalty = 0
+    for first, second in zip(left, left[1:]):
+        p, q = nearest(first, right), nearest(second, right)
+        if not p or not q or nearest(p, left) != first or nearest(q, left) != second:
+            continue
+        d1, d2 = first[1]-second[1], p[1]-q[1]
+        if d1*d2 < 0:
+            penalty = max(penalty, .025*(min(abs(d1), abs(d2))-4))
+    return min(.28, penalty)
+
+
+def grid(points):
+    """Bilinear accumulation of direction and length in 4 by 4 cells."""
+    centers = np.indices((4, 4))[::-1].reshape(2, -1).T
+    delta = centers[:, None, :] - (points[:, :2]/26 + 1.5)
+    weights = np.maximum(0, 1-abs(delta)).prod(axis=2)*points[:, 4]
+    return weights @ np.column_stack((points[:, 2:4], np.ones(len(points))))
+
+
+def geometry(ref, path, ref_box, path_box, area):
+    a, b = features(ref), features(path)
+    if not len(a) or not 0 < len(b) <= 2400:
+        return 0
+    ratio = lambda box: np.maximum(.14, box/max(box))
+    stretch = ratio(ref_box) / ratio(path_box)
+    b[:, :2] *= stretch.clip(1/1.28, 1.28)
+    aspect = abs(math.log(stretch[0]/stretch[1]))
+    quality, gaps, remote = np.array([compare_points(a, b), compare_points(b, a)]).T
+    similarity = .65*min(quality) + .35*max(quality)
+    missing = np.ptp(gaps) + .22*min(gaps)
+    distant = min(.22, .022*max(0, np.ptp(remote)/(1+min(remote)/5)-3))
+    la, lb = a[:, 4].sum(), b[:, 4].sum()
+    length = abs(math.log(lb/la))
+    ra, rb = crossings(ref), crossings(path)
+    changes = abs(ra-rb).sum()/max(1, np.maximum(ra, rb).sum())
+    shape = max(0, similarity - .9*missing - min(.45, .32*max(0, aspect-.05))
+                - min(.2, .124*max(0, length-.11)) - .73*max(0, changes-.11))
+
+    ga, gb = grid(a), grid(b)
+    mass = np.minimum(ga[:, 2], gb[:, 2])
+    mean = lambda g: g[:, :2]/np.maximum(1e-15, g[:, 2:])
+    delta = np.linalg.norm(mean(ga)-mean(gb), axis=1)*np.minimum(1, mass/18)
+    local = min(.16, .42*max(0, delta.max()-.6))
+    bars_penalty = bar_loss(a, b)
+    penalty = max(bars_penalty, np.clip((la-320)/170, 0, 1)*local)
+    mixed = (.89*shape+.11*area)*(1-distant)-penalty
+    if mixed > .75:
+        mixed = .75+.0999*(1-math.exp(-6*(mixed-.75)))
+    strict = min(area, shape-2*max(gaps)-max(0, changes-.14)-distant-penalty)
+
+    diff = ga/la-gb/lb
+    layout = (1-.28*abs(diff[:, 2]).sum()-.31*np.linalg.norm(diff[:, :2], axis=1).sum()
+              -.8*max(0, length-.11)-.36*max(0, aspect-.12)-max(0, changes-.12)
+              -bars_penalty-distant)
+    agreement = .69+.31*similarity-.85*missing-.4*penalty-distant
+    return max(.11*area, mixed, strict, min(layout, agreement))

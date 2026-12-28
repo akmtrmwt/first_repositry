@@ -1,0 +1,56 @@
+import json
+import os
+import shutil
+import unittest
+from pathlib import Path
+
+import numpy as np
+from playwright.sync_api import sync_playwright
+
+from local_score import mouse_widths, placement, renderer, replay, rounded
+from skeleton import geometry, thin
+
+FILES = sorted((Path(__file__).parent / "fixtures/ki").glob("*.json"))
+
+
+class ScoreTest(unittest.TestCase):
+    def test_placement(self):
+        self.assertEqual(placement(9750, (0, 0), 1), 9750)
+        self.assertEqual(placement(9750, (.01, .01), .95), 9750)
+        self.assertEqual(placement(9750, (0, 0), 1.31), 4875)
+        self.assertLess(placement(9750, (.05, 0), 1), 9750)
+
+    def test_geometry(self):
+        mask = np.zeros((128, 128))
+        mask[42:48, 15:113] = mask[15:113, 61:67] = 1
+        box = np.array([98, 98])
+        self.assertLess(thin(mask).sum(), mask.sum())
+        self.assertAlmostEqual(geometry(mask, mask, box, box, 1), 1)
+        self.assertLess(geometry(mask, np.roll(mask, 10, axis=0), box, box, .5), 1)
+
+    def test_widths_from_mouse_samples(self):
+        self.assertEqual(len(FILES), 9)
+        for path in FILES:
+            with self.subTest(path=path.name):
+                data = json.loads(path.read_text(encoding="utf8"))
+                for stroke in data["received"]["strokes"]:
+                    raw = [{k: p[k] for k in ("x", "y", "t")} for p in stroke]
+                    for point, saved in zip(mouse_widths(raw), stroke, strict=True):
+                        self.assertAlmostEqual(point["width"], saved["width"], places=12)
+
+    @unittest.skipUnless(os.getenv("BIMOJI_FONT"), "set BIMOJI_FONT to the model WOFF2")
+    def test_browser_replay(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+            handle = renderer(browser, Path(os.environ["BIMOJI_FONT"]))
+            for path in FILES:
+                data = json.loads(path.read_text(encoding="utf8"))
+                expected = data["expected"]
+                for rebuild in (False, True):
+                    with self.subTest(path=path.name, rebuild=rebuild):
+                        actual = replay(handle, data["received"], rebuild)
+                        delta = rounded(100*expected["score"])-rounded(100*actual["score"])
+                        self.assertLessEqual(abs(delta), 1)
+                        for key in ("size", "offset", "recall", "precision", "ink"):
+                            self.assertEqual(actual[key], expected[key])
+            browser.close()

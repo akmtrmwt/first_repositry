@@ -38,7 +38,7 @@ def metrics(text):
     return result
 
 
-def trial(page, folder, name, settings):
+def trial(page, folder, name, settings, dx=0, dy=0):
     speed, spacing, scale, sweep, *profiles = settings
     profile = profiles[0] if profiles else "base"
     if page.evaluate("navigator.onLine"):
@@ -47,7 +47,7 @@ def trial(page, folder, name, settings):
     paper.wait_for()
     if not re.search(r'「木」\s*き\s*★+\s*現在\s*0画', page.locator("body").inner_text()):
         raise RuntimeError("お題または初期状態が異なります")
-    strokes = trajectory("木", scale, 0, 0, sweep, profile)
+    strokes = trajectory("木", scale, dx, dy, sweep, profile)
     start = time.monotonic()
     draw(page, paper, strokes, spacing, speed, profile == "brush")
     elapsed = round(time.monotonic() - start, 2)

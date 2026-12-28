@@ -1,0 +1,178 @@
+"""Independent offline replay of normalized, width-bearing handwriting samples."""
+import argparse
+import base64
+import json
+import math
+import shutil
+from pathlib import Path
+
+import numpy as np
+from playwright.sync_api import sync_playwright
+from scipy.ndimage import convolve1d
+
+from skeleton import geometry
+from verify_reference import RENDER
+
+
+def rounded(x):
+    return math.floor(x + .5)
+
+
+def blur(mask, sigma):
+    radius = math.ceil(3*sigma)
+    weights = np.exp(-.5*(np.arange(-radius, radius+1)/sigma)**2)
+    kernel = (weights.astype(np.float32)/weights.sum()).astype(np.float32)
+    for axis in (1, 0):
+        mask = convolve1d(mask, kernel, axis=axis, mode="constant", output=np.float32)
+    return mask.astype(float)
+
+
+def overlap(ref, ink, a, b, minimum, factor):
+    level = max(minimum, (ref*a).sum()/ref.sum()) * factor
+    recall = (ref * np.minimum(1, b/level)).sum()/ref.sum()
+    precision = (ink * np.minimum(1, a/level)).sum()/ink.sum()
+    return recall, precision, 2*recall*precision/max(1e-12, recall+precision)
+
+
+def solid_square(mask):
+    solid = mask > .7
+    size = 0
+    while solid.any():
+        size += 1
+        solid = solid[1:, 1:] & solid[:-1, :-1] & solid[1:, :-1] & solid[:-1, 1:]
+    return size
+
+
+def ink_cap(a, b, fine, ink, coverage, shape):
+    def ramp(value):
+        return min(1, max(0, value))
+
+    center = np.s_[12:-12, 12:-12]
+    extra = ink[center][fine[center] < .15]
+    spill = ramp(((extra.mean() if extra.size else 0)-.15)/.12)*ramp((coverage-.24)/.1)
+    dense = (b[center] > .7).sum()
+    block = ramp((solid_square(b)-max(15, solid_square(a)+4))/11) if dense >= 256 else 0
+    growth = ramp(((dense-(a[center] > .7).sum())/104**2-.055)/.1)
+    excess = max(spill*ramp((.9-shape)/.15), block, growth)
+    return min(max(400, 10000-550*max(0, rounded(coverage*100)-47)), rounded(10000-8400*excess))
+
+
+def placement(shape, offset, ratio):
+    # Position and size are quantized before applying the two penalties.
+    distance = math.hypot(*(rounded(v*512) for v in offset))/512
+    size = (math.floor if ratio < 1 else math.ceil)(ratio*1000)
+    position_loss = max(0, distance-.02)/.1
+    size_loss = max(0, abs(size-1000)/1000-.05)/.26
+    return rounded(shape/(1+position_loss**2)/(1+size_loss**2))
+
+
+def score(images):
+    def mask(field):
+        pixels = np.array(images[field]["pixels"]).reshape(128, 128)/255
+        return np.where(pixels > .08, pixels, 0).astype(np.float32).astype(float)
+
+    ref, ink, path = map(mask, ("ref", "ink", "path"))
+    a, b = blur(ref, 3.2), blur(ink, 3.2)
+    fine = blur(ref, 1.5)
+    recall, precision, f1 = overlap(ref, ink, a, b, .08, .86)
+    tight = overlap(ref, ink, fine, blur(ink, 1.5), .12, .88)[2]
+    iou = np.minimum(a, b).sum()/np.maximum(a, b).sum()
+    ratio = ink.sum()/ref.sum()
+    coverage = (ink > .2).sum()/104**2
+    limit = max(.52, 2.25*(ref > .2).sum()/104**2)
+    fill = max(.15, 1-.85*max(0, coverage-limit)/max(.05, 1-limit))
+    excess = max(.06, 1/(1+(1.2*max(0, ratio-1.38))**1.6))
+    faint = np.clip((ratio/.48)**.9, .12, 1)
+
+    box = np.array(images["ink"]["bounds"])
+    target = np.array(images["ref"]["bounds"])
+    target = target*(256-2*256*.15)/max(target)
+    offset = (np.array(images["ink"]["origin"])+box/2-128)/256
+    scale = math.hypot(*box)/math.hypot(*target)
+    small = np.clip((max(box)/256-.04)/.2, .22, 1)
+    aspect = (target[0]/target[1])/(box[0]/box[1])
+    distortion = max(.55, 1-.26*max(0, max(aspect, 1/aspect)-1.4))
+    penalty = excess*fill*small
+    area = ((.46*f1+.34*iou+.2*tight)*penalty*faint*distortion)**.94
+    shape = geometry(ref, path, target, np.array(images["path"]["bounds"]), area)
+    raw = math.floor(shape*(1-images["wobble"])*penalty*min(1, ratio/.3)*10000)
+    cents = min(9995, raw, ink_cap(a, b, fine, ink, coverage, shape))
+    return dict(score=placement(cents, offset, scale)/100, recall=rounded(100*recall),
+                precision=rounded(100*precision), ink=rounded(100*ratio),
+                size=rounded(100*scale), offset=rounded(100*math.hypot(*offset)))
+
+
+def renderer(browser, font):
+    page = browser.new_page(offline=True)
+    js = Path(__file__).with_name("raster.js").read_text(encoding="utf8")
+    page.evaluate("""async data => {
+        const face = new FontFace("Bimoji Klee","url(data:font/woff2;base64,"+data+")",
+                                  {weight:"600"});
+        document.fonts.add(await face.load());
+    }""", base64.b64encode(font.read_bytes()).decode())
+    return page.evaluate_handle("() => {" + RENDER + "\nreturn (" + js + ")}")
+
+
+def mouse_widths(stroke, base=.033):
+    """Reconstruct mouse widths for retained samples (time in milliseconds)."""
+    def brush(velocity):
+        return base * (1.22 - .52*min(1, velocity/.0028))
+
+    width = brush(.0005)*.94
+    velocity = 0
+    result = []
+    for i, point in enumerate(stroke):
+        if i:
+            prev = stroke[i-1]
+            dt = max(1, point["t"]-prev["t"])
+            distance = math.hypot(point["x"]-prev["x"], point["y"]-prev["y"])
+            velocity = .65*velocity + .35*distance/dt
+            width = .45*width + .55*brush(velocity)
+        if i >= 2 and i == len(stroke)-1:
+            width *= .8
+        result.append(dict(point, width=width))
+    return result
+
+
+def replay(handle, received, rebuild=False):
+    if received.get("legacy") or received.get("mode") != "full":
+        raise ValueError("現行の個人戦の記録のみ対応")
+    if not any(received["strokes"]):
+        return dict.fromkeys(("score", "recall", "precision", "ink", "size", "offset"), 0)
+    if rebuild:
+        if received["char"] != "木":
+            raise ValueError("線幅再計算は木のマウス入力専用です")
+        received = dict(received, strokes=[mouse_widths(s) for s in received["strokes"]])
+    return score(handle.evaluate("(render, input) => render(input)", received))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("font", type=Path)
+    parser.add_argument("files", type=Path, nargs="+")
+    parser.add_argument("--rebuild", action="store_true", help="座標と時刻からマウス線幅を復元")
+    args = parser.parse_args()
+    errors = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+        handle = renderer(browser, args.font)
+        for path in args.files:
+            data = json.loads(path.read_text(encoding="utf8"))
+            result = replay(handle, data.get("received", data), args.rebuild)
+            if "expected" not in data:
+                print(path.stem, result, flush=True)
+                continue
+            expected = data["expected"]
+            diff = abs(rounded(100*result["score"])-rounded(100*expected["score"]))
+            errors.append(diff)
+            print(path.stem, expected["score"], result, f"diff={diff/100:.2f}", flush=True)
+        browser.close()
+    if not errors:
+        return
+    print(f"n={len(errors)} max={max(errors)/100:.2f} MAE={np.mean(errors)/100:.4f}")
+    if max(errors) > 1:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

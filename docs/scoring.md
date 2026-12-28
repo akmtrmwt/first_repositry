@@ -1,5 +1,7 @@
 # 美文字の採点と初見のお題への対応
 
+配信版更新後の変更と同一入力による検証は[ローカル採点器の検証記録](replay.md)を参照。
+
 ## 確認範囲
 
 [対象ページ](https://mana11.app/bimoji/) の公開 [JavaScript](https://mana11.app/bimoji/assets/index-CI5zpbo3.js)
