@@ -14,11 +14,11 @@ from site_catalog import CATALOG, check_font, load, validate
 from site_routes import estimate, measure
 
 
-def improve(handle, row, rounds=260, restart=False, wide=False, *, initial=None, variant=0, goal=.976):
+def improve(handle, row, rounds=260, restart=False, wide=False, *, initial=None, variant=0, goal=.976, quick=False):
     if row["speed"] != 285:
         return row
     params = dict(char=row["char"], paths=initial or row["paths"], timed=True, fine=True,
-                  restart=restart, wide=wide, rounds=rounds, goal=goal, variant=variant)
+                  restart=restart, wide=wide, rounds=rounds, goal=goal, variant=variant, quick=quick)
     paths = handle.evaluate(SEARCH, params)
     speed, seconds = estimate(paths)
     if paths == row["paths"] or speed > 285 or seconds > 7.3:
@@ -86,6 +86,19 @@ def target97(handle, row):
             break
         paths = split_segments(row["paths"], spacing) if spacing else best["paths"]
         best = improve(handle, best, 1400, initial=paths, variant=variant, goal=.9701)
+    return best
+
+
+def target98(handle, row):
+    """Refine a re-scored route against the pinned Windows reference."""
+    best = row
+    for variant, rounds, spacing in [(4, 440, 7), (7, 570, None),
+                                     (8, 920, 4.5), (9, 1350, None)]:
+        if best["score"] >= 98:
+            break
+        paths = split_segments(best["paths"], spacing) if spacing else best["paths"]
+        best = improve(handle, best, rounds, initial=paths, variant=variant,
+                       goal=.9801, quick=(variant != 9))
     return best
 
 

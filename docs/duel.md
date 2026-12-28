@@ -21,9 +21,9 @@ Windows では起動時の「対戦用の描画経路」の末尾が `site-windo
 `audit_duel.py --current` でも同じ選択を行う。ほかの環境で Windows の経路を照合する場合は `--current --catalog profiles/site-windows.jsonl` を指定する。
 
 [得点一覧](windows-scores.csv) は Windows Chromium 161.0.8219.4 の配布フォントのお手本と、Linux Chromium の描画を組み合わせたローカル予測。
-[マウス再生](windows-replay.csv) も同じお手本とオフラインのブラウザで測定した。実サイトの更新やブラウザの描画条件で結果は変わり得る。
+[旧版のマウス再生](windows-replay.csv) も同じお手本とオフラインのブラウザで測定した。実サイトの更新やブラウザの描画条件で結果は変わり得る。
 
-| Windowsのお手本で再採点した1,068字 | 旧経路 | 採用経路 |
+| 97点を目標にした旧版（bde09b9）の1,068字 | 旧経路 | 採用経路 |
 |---|---:|---:|
 | 平均点 | 96.31 | 97.21 |
 | 最低点 | 69.24 | 97.00 |

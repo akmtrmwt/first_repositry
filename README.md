@@ -130,6 +130,8 @@ Windows の `duel.py` は [Windows向け経路](profiles/site-windows.jsonl) を
 
 ## Windowsのお手本で全字を再採点・最適化（任意）
 
+98点を目標にする場合は `python windows_routes.py --target98 --out runs/windows98` でWindows向けの保存経路から再探索します。再開時も `--target98` と同じ出力先を指定して `--resume` を追加します。
+
 対戦に使うWindowsのPowerShellで、リポジトリ直下から実行します。
 
 ```powershell

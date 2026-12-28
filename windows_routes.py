@@ -12,8 +12,8 @@ from playwright.sync_api import sync_playwright
 
 from diagnose_asai import font_file
 from local_score import renderer
-from refine_low import target97
-from site_catalog import CHARS, HASH, ROOT, load, validate
+from refine_low import target97, target98
+from site_catalog import CHARS, HASH, ROOT, WINDOWS_CATALOG, load, validate
 from site_routes import measure
 
 
@@ -74,13 +74,13 @@ def export_refs(handle, version, path):
     tmp.replace(path)
 
 
-def evaluate(handle, row, ref, optimize=False):
+def evaluate(handle, row, ref, optimize=False, *, target=97):
     char = row["char"]
     pinned = bind(handle, char, ref)
     try:
         before = dict(row, **measure(pinned, char, row["paths"]))
         validate(before)
-        if not optimize or before["score"] >= 97:
+        if not optimize or before["score"] >= target:
             return before
         if char == "浅":
             seed = json.loads((ROOT / "profiles/windows-asai.json").read_text(encoding="utf8"))
@@ -88,7 +88,10 @@ def evaluate(handle, row, ref, optimize=False):
             validate(seed)
             if seed["score"] > before["score"]:
                 before = seed
-        best = before if before["score"] >= 97 else target97(pinned, before)
+        if target == 98:
+            best = target98(pinned, before)
+        else:
+            best = before if before["score"] >= 97 else target97(pinned, before)
         actual = measure(pinned, char, best["paths"])
         if any(best[k] != v for k, v in actual.items()):
             raise ValueError(f"再現できない経路 {char}")
@@ -111,12 +114,15 @@ def main():
     parser.add_argument("--refs", type=Path, help="Windowsで生成済みのZIP")
     parser.add_argument("--font", type=Path)
     parser.add_argument("--out", type=Path, default=ROOT / "runs/windows")
+    parser.add_argument("--target98", action="store_true",
+                        help="Windows対戦用の経路を再採点し、98点未満を段階的に探索")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--export-only", action="store_true")
     mode.add_argument("--score-only", action="store_true")
     mode.add_argument("--asai-only", action="store_true", help="浅の診断ZIPで1字だけ検証")
     mode.add_argument("--resume", action="store_true")
     args = parser.parse_args()
+    target = 98 if args.target98 else 97
     folder = args.out
     folder.mkdir(parents=True, exist_ok=True)
     path = args.refs or folder / "refs.zip"
@@ -139,10 +145,10 @@ def main():
         print("Windows Chromium", env["chromium"], len(refs), "字", path, flush=True)
         if args.export_only:
             return
-        rows = load()
+        rows = load(WINDOWS_CATALOG) if args.target98 else load()
         if args.asai_only:
             before = evaluate(handle, rows["浅"], refs["浅"])
-            best = evaluate(handle, before, refs["浅"], optimize=True)
+            best = evaluate(handle, before, refs["浅"], optimize=True, target=target)
             print("浅", before["score"], "->", best["score"])
             (folder / "asai.json").write_text(json.dumps(best, ensure_ascii=False), encoding="utf8")
             return
@@ -162,26 +168,27 @@ def main():
             stamp.write_text(digest, encoding="ascii")
             save(rows, folder / "before.jsonl")
             save(rows, catalog)
-        low = sorted((r for r in rows.values() if r["score"] < 97), key=lambda r: r["score"])
-        print("97点未満", len(low), "字", catalog, flush=True)
+        low = sorted((r for r in rows.values() if r["score"] < target), key=lambda r: r["score"])
+        print(f"{target}点未満", len(low), "字", catalog, flush=True)
         if args.score_only:
             return
         done = set()
         if args.resume and progress.exists():
-            done = {json.loads(line)["char"] for line in progress.read_text(encoding="utf8").splitlines()}
+            history = map(json.loads, progress.read_text(encoding="utf8").splitlines())
+            done = {entry["char"] for entry in history if entry.get("target", 97) >= target}
         with progress.open("a", encoding="utf8") as f:
             for row in low:
                 char = row["char"]
                 if char in done:
                     continue
-                best = evaluate(handle, row, refs[char], optimize=True)
+                best = evaluate(handle, row, refs[char], optimize=True, target=target)
                 if best["score"] > row["score"]:
                     rows[char] = best
                     save(rows, catalog)
-                print(json.dumps(dict(char=char, before=row["score"], after=best["score"]),
+                print(json.dumps(dict(char=char, target=target, before=row["score"], after=best["score"]),
                                  ensure_ascii=False), file=f, flush=True)
                 print(char, row["score"], "->", best["score"], flush=True)
-        print("完了 97点未満", sum(r["score"] < 97 for r in rows.values()), "字", catalog)
+        print(f"完了 {target}点未満", sum(r["score"] < target for r in rows.values()), "字", catalog)
 
 
 if __name__ == "__main__":

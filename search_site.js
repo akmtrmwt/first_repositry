@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -136,9 +136,13 @@
     function agreementLoss(a,b) {
         const da=new Float64Array(a.length/5).fill(400);
         const db=new Float64Array(b.length/5).fill(400);
+        // Both point lists are in raster order. Pairs outside this vertical
+        // window cannot lower the capped squared distance of 400.
+        let first=0;
         for (let i=0;i<a.length;i+=5) {
             let best=400;
-            for (let j=0;j<b.length;j+=5) {
+            while (first<b.length && a[i+1]-b[first+1]>=20) first+=5;
+            for (let j=first;j<b.length && b[j+1]-a[i+1]<20;j+=5) {
                 const dx=a[i]-b[j], dy=a[i+1]-b[j+1];
                 const xy=dx*dx+dy*dy;
                 if (xy>=400) continue;
@@ -196,8 +200,8 @@
         if (!retained.has(line)) retained.set(line,samples(line));
         return retained.get(line);
     }
-    function evaluate(lines) {
-        const {path,wobble,origin,bounds}=render({char,strokes:lines.map(sampled),layers,pathOnly:true,withBounds:timed});
+    function evaluate(lines, floor=0) {
+        const {path,wobble,origin,bounds}=render({char,strokes:lines.map(sampled),layers,pathOnly:true,withBounds:timed && !quick});
         const {parts,length,grid,bars,counts,persistent,points}=features(path);
         let loss=.8*Math.max(0,Math.abs(Math.log(length/target.length))-.11);
         for (let i=0;i<48;i+=3)
@@ -215,13 +219,18 @@
             loss+=Math.max(0,change/Math.max(1,total)-.12)+barPenalty(target.bars,bars)
                 +.36*Math.max(0,aspect-.12);
             if (variant>=7) {
+                // Agreement and placement can only decrease the layout score.
+                if (1-loss<=floor) return {value:0};
                 const disagreement=agreementLoss(target.points,points);
-                loss=Math.max(loss,disagreement)+.035*Math.min(loss,disagreement);
+                loss=Math.max(loss,disagreement)+(quick ? .004 : .035)*Math.min(loss,disagreement);
             }
             const split=extra && Math.min(.14,.035*(extra+persistent),.6*Math.max(0,.45-loss));
-            const offset=origin.map((v,k)=>(v+bounds[k]/2-128)/256);
+            // During a local search approximate ink extents by the fixed-width path.
+            // A full uncached replay still checks both masks before adoption.
+            const box=quick ? path.bounds : bounds;
+            const offset=(quick ? path.origin : origin).map((v,k)=>(v+box[k]/2-128)/256);
             const distance=Math.hypot(...offset.map(v=>Math.round(v*512)))/512;
-            const scale=Math.hypot(...bounds)*Math.max(...ref.bounds)/(179.2*Math.hypot(...ref.bounds));
+            const scale=Math.hypot(...box)*Math.max(...ref.bounds)/(179.2*Math.hypot(...ref.bounds));
             const quantized=(scale<1?Math.floor:Math.ceil)(scale*1000);
             const positionLoss=Math.max(0,distance-.02)/.1;
             const sizeLoss=Math.max(0,Math.abs(quantized-1000)/1000-.05)/.26;
@@ -278,7 +287,7 @@
     let seed=char.codePointAt(0)+(fine?1000003:0)+(restart?7919:0)+(wide?35023:0)+variant*137813;
     const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
     const base=best.lines;
-    if (timed) {
+    if (timed && !quick) {
         const {offset,scale}=best;
         for (const factor of [1,1/scale,...[.96,.98,1.02,1.04].map(v=>v/scale)]) {
             const moved=base.map(line=>line.map(p=>p.map((v,k)=>round(50+(v-50-100*offset[k])*factor))));
@@ -303,7 +312,7 @@
             for (let k=Math.max(0,j-radius);k<=Math.min(j+radius,line.length-1);k++)
                 line[k]=line[k].map((v,axis)=>round(v+move[axis]*(k===j?1:.3)));
         }
-        const next=evaluate(trial);
+        const next=evaluate(trial,best.value);
         if (next.value>best.value) {
             best=next;
             if (fine && best.value>=goal) break;
