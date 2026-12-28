@@ -105,6 +105,14 @@ class SiteTest(unittest.TestCase):
                 measure.return_value = dict(score=score, seconds=seconds, speed=285, lines=1)
                 self.assertIs(refine_97(handle, row), row)
 
+    def test_ichi_return(self):
+        row = load()["一"]
+        self.assertGreaterEqual(row["score"], 99)
+        self.assertEqual(row["lines"], 1)
+        xs = [x for x, _ in row["paths"][0]]
+        self.assertLess(max(xs[0], xs[-1]), 25)
+        self.assertGreater(max(xs), 75)
+
     def test_site_lookup(self):
         with self.assertRaises(ValueError):
             trajectory("鬱", 1, 0, 0, profile="site")

@@ -217,11 +217,23 @@ def polish(handle, row):
     return row
 
 
+def ichi_return(handle, gap=2.65, rounds=500):
+    """Trace both edges of 一 with one continuous press on the timed sheet."""
+    center = [(17, 51.55), (19, 51.7), (30, 51.2), (45, 50.6),
+              (57, 50), (71, 49.2), (81, 48.75), (83, 49)]
+    upper = [[x, round(y-gap/2, 2)] for x, y in center]
+    lower = [[x, round(y+gap/2, 2)] for x, y in reversed(center)]
+    search = Path(__file__).with_name("search_site.js").read_text(encoding="utf8")
+    return handle.evaluate(search, dict(char="一", paths=[upper+lower], rounds=rounds))
+
+
 def build(handle, chars, output):
     with output.open("x", encoding="utf8") as f:
         for n, char in enumerate(chars):
             mask = reference(handle, char)
             options = {"auto": trace(mask)}
+            if char == "一":
+                options["return"] = ichi_return(handle)
             if char in GLYPHS:
                 for profile in (["optimized", "ta"] if char == "田" else ["optimized"]):
                     options[profile] = [[[round(x*100, 2), round(y*100, 2)] for x, y in line]
