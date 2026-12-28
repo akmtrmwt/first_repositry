@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, caps=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -370,7 +370,7 @@
         if (!winner || winner.value<baseline-.018) return null;
         best=winner;
     }
-    for (let i=0;i<5 && !folds && best.extra;i++) {
+    for (let i=0;i<5 && !caps && !folds && best.extra;i++) {
         const line=bridge(best);
         if (!line) break;
         const next=evaluate([...best.lines,line]);
@@ -418,8 +418,29 @@
         line[j]=line[j].map((v,k)=>round(v+move[k]));
         return trial;
     }
+    // A short transverse segment can keep the skeleton from shrinking at a round tip.
+    function capMove(lines) {
+        const i=Math.floor(random()*lines.length), reverse=random()<.5;
+        const line=lines[i].slice();
+        if (reverse) line.reverse();
+        const [x,y]=line[0];
+        const next=line.find(([u,v])=>Math.hypot(u-x,v-y)>=1);
+        if (!next) return null;
+        const length=Math.hypot(next[0]-x,next[1]-y);
+        const dx=(next[0]-x)/length, dy=(next[1]-y)/length;
+        const along=random()*.9-.6, across=(random()<.5?-1:1)*(.25+random()*1.65);
+        const point=(u,v)=>[round(x+u*dx-v*dy),round(y+u*dy+v*dx)];
+        const split=random();
+        const entry=[point(along,across*split),point(along+random()*.3,across*(split-1))];
+        if (entry.some(p=>p.some(v=>v<=0 || v>=100))) return null;
+        line.splice(0,1,...entry);
+        const trial=lines.slice();
+        trial[i]=reverse?line.reverse():line;
+        return trial;
+    }
     for (let step=0;step<rounds;step++) {
-        let trial=guided && step%4!==3 ? guidedMove(best,step) : null;
+        let trial=caps ? capMove(best.lines) : guided && step%4!==3 ? guidedMove(best,step) : null;
+        if (caps && !trial) continue;
         if (!trial && !fine && step<4) {
             const scale=[1.025,1.05,.975,1.015][step];
             trial=base.map(line=>line.map(p=>p.map(v=>round(50+(v-50)*scale))));

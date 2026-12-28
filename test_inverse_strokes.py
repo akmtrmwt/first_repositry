@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from inverse_strokes import accept, guided, horizontal_seed
+from inverse_strokes import accept, capped, guided, has_crossing, horizontal_seed
 from site_catalog import WINDOWS_CATALOG, load
 
 
@@ -37,7 +37,38 @@ class InverseStrokeTests(unittest.TestCase):
         for char in "一二三":
             self.assertEqual(rows[char]["score"], 99.95)
             self.assertEqual(rows[char]["source"], "inverse")
-        self.assertGreaterEqual(rows["十"]["score"], 99.5)
+        self.assertEqual(rows["十"]["score"], 99.95)
+        self.assertEqual(rows["十"]["source"], "cap")
+        self.assertIs(capped(None, rows["十"]), rows["十"])
+
+    def test_connected_arms(self):
+        pixels = np.zeros((128, 128), dtype=int)
+        ref = {"pixels": pixels.ravel()}
+        pixels[64, 30:96] = 255
+        pixels[40:64, 64] = 255
+        self.assertFalse(has_crossing(ref))  # T
+        pixels[67, 30:96] = 255
+        self.assertFalse(has_crossing(ref))  # nearby disconnected line
+        pixels[67] = 0
+        pixels[65:95, 64] = 255
+        self.assertTrue(has_crossing(ref))
+        pixels[:] = 0
+        for i in range(30, 96):
+            pixels[i, i] = pixels[i, 128-i] = 255
+        self.assertTrue(has_crossing(ref))  # diagonal X
+
+    def test_cap_search_checks_full_score(self):
+        row = load(WINDOWS_CATALOG)["木"]
+        paths = [[[20, 49], [20, 51], [80, 50]]]
+        handle = Mock()
+        handle.evaluate.return_value = paths
+        result = dict(score=99.95, speed=285, lines=1, seconds=1.0)
+        with patch("inverse_strokes.measure", return_value=result) as check:
+            best = capped(handle, row)
+        check.assert_called_once_with(handle, "木", paths)
+        self.assertTrue(handle.evaluate.call_args.args[1]["caps"])
+        self.assertEqual(best["paths"], paths)
+        self.assertEqual(best["source"], "cap")
 
     def test_reject_overtime(self):
         row = load(WINDOWS_CATALOG)["木"]

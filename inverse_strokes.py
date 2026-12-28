@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 from diagnose_asai import font_file
 from local_score import renderer
 from optimize_site import SEARCH
-from site_catalog import WINDOWS_CATALOG, load, validate
+from site_catalog import WINDOWS_CATALOG, load, route_id, validate
 from site_routes import estimate, measure
 from skeleton import thin
 from windows_routes import bind, read_refs, save
@@ -81,6 +81,58 @@ def folded(handle, row, ref):
     return best
 
 
+def has_crossing(ref):
+    """Look for four connected arms leaving a 9x9 neighborhood."""
+    from scipy.ndimage import label
+
+    mask = thin(np.asarray(ref["pixels"]).reshape(128, 128)/255)
+    y, x = np.nonzero(mask)
+    ring = [mask[y+dy, x+dx] for dy, dx in
+            [(-1,0), (-1,1), (0,1), (1,1), (1,0), (1,-1), (0,-1), (-1,-1)]]
+    forks = sum(p & ~ring[i-1] for i, p in enumerate(ring)) >= 3
+    padded = np.pad(mask, 4)
+    for i, j in zip(y[forks], x[forks]):
+        components, _ = label(padded[i:i+9, j:j+9], np.ones((3, 3)))
+        a = components == components[4, 4]
+        edge = np.concatenate((a[0, :-1], a[:-1, -1], a[-1, :0:-1], a[:0:-1, 0]))
+        if np.count_nonzero(edge & ~np.roll(edge, 1)) >= 4:
+            return True
+    return False
+
+
+def fit_ten(handle, row):
+    """Refit the 170x174 folded 十 route about its measured center (129,128)."""
+    box = [178, 182]
+    paths = [[[round(50+(v-o/2.56)*182/174, 2) for v, o in zip(q, [129, 128])]
+              for q in line] for line in row["paths"]]
+    points = [pt for line in paths for pt in line]
+    for k in range(2):
+        for sign in (-1, 1):
+            extreme = max(points, key=lambda pt: sign*pt[k])
+            limit = 50+sign*(box[k]/2-4.03)/2.56
+            for pt in points:
+                if sign*(pt[k]-limit) > 0 or pt is extreme:
+                    pt[k] = round(limit, 2)
+    result = handle.evaluate(SEARCH, dict(char="十", paths=paths, timed=True,
+                                          inverse=dict(box=box, tips=True), variant=4, rounds=2400))
+    lines = result["paths"]
+    # Fitted entry and return for the left tip of the first folded stroke.
+    lines[0][:2] = [[16.65, 44.4], [16.73, 46.27], [20.52, 46.25]]
+    lines[0][-2:] = [[20.44, 47.25], [16.82, 46.08]]
+    return accept(handle, row, lines, "cap")
+
+
+def capped(handle, row, rounds=96):
+    if row["char"] == "十" and route_id(row) == "81af221c9e7185fc4fff":
+        row = fit_ten(handle, row)
+    if row["score"] >= 99.95:
+        return row
+    paths = handle.evaluate(SEARCH, dict(char=row["char"], paths=row["paths"], timed=True,
+                                        caps=True, quick=True, fine=True, variant=15,
+                                        rounds=rounds, goal=.9995))
+    return accept(handle, row, paths, "cap")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refs", type=Path, required=True)
@@ -88,6 +140,7 @@ def main():
     parser.add_argument("--font", type=Path)
     parser.add_argument("--chars", help="対象の文字列（省略時は全字）")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--crossings", action="store_true", help="交差する文字の線端を調整")
     args = parser.parse_args()
     if args.output.exists() or args.output.with_suffix(".tmp").exists():
         parser.error("出力は新しいファイル名を指定してください")
@@ -100,12 +153,16 @@ def main():
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
         handle = renderer(browser, font)
         for char in dict.fromkeys(args.chars or rows):
+            if args.crossings and not has_crossing(refs[char]):
+                continue
             pinned = bind(handle, char, refs[char])
             try:
                 row = rows[char]
                 before = dict(row, **measure(pinned, char, row["paths"]))
                 best = before
-                if best["score"] < 99.95:
+                if args.crossings:
+                    best = capped(pinned, before)
+                elif best["score"] < 99.95:
                     best = guided(pinned, before)
                     if char in "二三十":
                         candidate = folded(pinned, before, refs[char])
