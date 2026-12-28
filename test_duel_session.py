@@ -67,3 +67,30 @@ class SessionTest(unittest.TestCase):
         row = summary({"start": "test", "result": "引き分け", "rating": "レート変動なし"})
         self.assertEqual(row["result"], "引き分け")
         self.assertEqual(row["after"], "")
+
+    def test_rule_refresh(self):
+        # Serve the notice on the first entry only, then repeat it on both attempts.
+        with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
+            root = Path(temp)
+            ctx = open_profile(pw, root, False)
+            try:
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                html = LOBBY.replace("const games =", """
+                    const tries = Number(localStorage.tries || 0)+1;
+                    localStorage.tries = tries;
+                    if (tries === 1 || localStorage.fail) {
+                        document.body.innerHTML = '<p>対戦ルールが変わりました。ページを開き直してください。</p>';
+                        return;
+                    }
+                    const games =""")
+                ctx.route("**/*", lambda route: route.fulfill(content_type="text/html", body=html))
+                session(page, {}, root)
+                self.assertEqual(page.evaluate("localStorage.tries"), "2")
+                self.assertEqual(page.evaluate("localStorage.games"), "1")
+                page.evaluate("localStorage.fail = 'yes'")
+                with self.assertRaisesRegex(SystemExit, "通知が続く"):
+                    session(page, {}, root)
+                self.assertEqual(page.evaluate("localStorage.tries"), "4")
+                self.assertEqual(page.evaluate("localStorage.games"), "1")
+            finally:
+                ctx.close()

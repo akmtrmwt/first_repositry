@@ -13,6 +13,11 @@ from site_catalog import load
 
 DUEL = SITE + "#duel"
 FIND = "対戦相手を探す"
+RULE_CHANGE = "対戦ルールが変わりました"
+
+
+class RulesChanged(Exception):
+    """Entry was rejected before a game started."""
 
 
 def current(page):
@@ -67,6 +72,9 @@ def play(page, rows, report, timeout=180):
             else:
                 entry["status"] = "auto"
             print(entry, flush=True)
+        elif not state and not seen and page.get_by_text(RULE_CHANGE).first.is_visible():
+            if not page.locator(".brush-clock").is_visible():
+                raise RulesChanged
         elif not state and page.get_by_role("button", name=FIND, exact=True).is_visible():
             text = page.locator("body").inner_text()
             if re.search("接続できません|見つかりません|通信エラー|接続が切れ", text):
@@ -87,12 +95,41 @@ def open_profile(pw, root, show):
 
 def lobby(page):
     page.goto("about:blank")
-    page.goto(SITE, wait_until="domcontentloaded", timeout=30000)
+    # Revalidate the application shell without deleting the player's browser data.
+    def revalidate(route):
+        route.fallback(headers={**route.request.headers, "cache-control": "no-cache"})
+
+    page.route(SITE, revalidate)
+    try:
+        page.goto(SITE, wait_until="domcontentloaded", timeout=30000)
+    finally:
+        page.unroute(SITE, revalidate)
     page.get_by_text("全国対戦", exact=True).first.click()
     page.wait_for_url(DUEL)
     page.get_by_text("月間レート戦に参加", exact=True).first.wait_for()
     page.get_by_text("自分のレートを確認中…").first.wait_for(state="hidden", timeout=15000)
     page.get_by_role("button", name=FIND, exact=True).wait_for()
+    rules = re.search(r"1字\s*\d+秒", page.locator("body").inner_text())
+    print("全国対戦画面を読み込みました", rules[0] if rules else "制限時間は画面で確認してください", flush=True)
+
+
+def enter_match(page, rows, report):
+    for attempt in range(2):
+        if page.url != DUEL or report["rounds"]:
+            raise SystemExit("対戦の状態を確認できないため再申込を停止しました")
+        try:
+            if page.get_by_text(RULE_CHANGE).first.is_visible():
+                raise RulesChanged
+            page.get_by_role("button", name=FIND, exact=True).click()
+            page.wait_for_timeout(500)
+            return play(page, rows, report)
+        except RulesChanged:
+            if attempt or report["rounds"] or page.locator(".brush-clock").is_visible():
+                report["error"] = "対戦ルールの更新通知が続くため停止しました。時間を置いて再実行してください。"
+                raise SystemExit(report["error"]) from None
+            print("対戦ルール変更の通知を検出。ページを更新して1回だけ再試行します。", flush=True)
+            report["rule_refresh"] = True
+            lobby(page)
 
 
 def set_name(page, name):
@@ -119,9 +156,7 @@ def session(page, rows, root, *, series=False, show=False, name=None):
         folder = new_match(root)
         report = dict(start=datetime.now().astimezone().isoformat(), rounds=[])
         try:
-            page.get_by_role("button", name=FIND, exact=True).click()
-            page.wait_for_timeout(500)
-            if not play(page, rows, report):
+            if not enter_match(page, rows, report):
                 raise SystemExit("試合結果を確認できませんでした。再申込は行いません")
             print(report["result"], report["total"], report["rating"])
             save(folder, report)
@@ -150,6 +185,7 @@ def main():
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--rated-once", action="store_true", help="月間レート戦に1回参加")
     modes.add_argument("--series", action="store_true", help="ブラウザを表示し毎試合後に再戦を選択")
+    modes.add_argument("--check", action="store_true", help="全国対戦画面の更新と確認のみ。申込なし")
     modes.add_argument("--stats", action="store_true", help="戦績を表示しCSVを再出力")
     parser.add_argument("--name", help="試合終了後に保存する月間ランキング名")
     parser.add_argument("--show", action="store_true")
@@ -168,6 +204,12 @@ def main():
         context = open_profile(pw, root, show)
         try:
             page = context.pages[0] if context.pages else context.new_page()
+            if args.check:
+                lobby(page)
+                if page.get_by_text(RULE_CHANGE).first.is_visible():
+                    raise SystemExit("対戦ルール変更の通知が表示されています")
+                print("対戦申込は行っていません")
+                return
             session(page, rows, root, series=args.series, show=show, name=args.name)
         finally:
             context.close()
