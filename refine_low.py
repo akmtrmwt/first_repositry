@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import math
 import shutil
 from pathlib import Path
 
@@ -13,10 +14,10 @@ from site_catalog import CATALOG, check_font, load, validate
 from site_routes import estimate, measure
 
 
-def improve(handle, row, rounds=260, restart=False, wide=False):
+def improve(handle, row, rounds=260, restart=False, wide=False, *, initial=None):
     if row["speed"] != 285:
         return row
-    params = dict(char=row["char"], paths=row["paths"], timed=True, fine=True,
+    params = dict(char=row["char"], paths=initial or row["paths"], timed=True, fine=True,
                   restart=restart, wide=wide, rounds=rounds, goal=.976)
     paths = handle.evaluate(SEARCH, params)
     speed, seconds = estimate(paths)
@@ -45,9 +46,23 @@ def recheck(handle, row):
     return best
 
 
-def merge(rows, files):
+def subdivide(handle, row, spacing=10):
+    """Give the search independent control over the middle of long segments."""
+    paths = []
+    for line in row["paths"]:
+        dense = [line[0]]
+        for start, end in zip(line, line[1:]):
+            steps = math.ceil(math.dist(start, end) / spacing)
+            for i in range(1, steps):
+                dense.append([round(a + (b-a)*i/steps, 2) for a, b in zip(start, end)])
+            dense.append(end)
+        paths.append(dense)
+    return improve(handle, row, 480, restart=True, initial=paths)
+
+
+def merge(rows, files, limit=95):
     """Check that shards cover precisely the original low band, once each."""
-    remaining = {c for c, row in rows.items() if row["score"] <= 95}
+    remaining = {c for c, row in rows.items() if row["score"] <= limit}
     merged = rows.copy()
     for path in files:
         with path.open(encoding="utf8") as f:
@@ -70,12 +85,12 @@ def merge(rows, files):
     return merged
 
 
-def verify(handle, rows, merged, output):
+def verify(handle, rows, merged, output, limit=95):
     """Re-render replacements and compare the two proxies on the original routes."""
     writer = csv.writer(output, lineterminator="\n")
     writer.writerow(["char", "before", "legacy_proxy", "timed_proxy", "after", "seconds"])
     for row in sorted(rows.values(), key=lambda r: r["score"]):
-        if row["score"] > 95:
+        if row["score"] > limit:
             break
         char = row["char"]
         best = merged[char]
@@ -99,31 +114,39 @@ def main():
     parser.add_argument("--shards", type=int, default=1)
     parser.add_argument("--recheck", default="", help="マウス実測との差が出た字を追加探索")
     parser.add_argument("--merge", nargs="+", type=Path, help="検証して全字カタログを新規作成")
+    parser.add_argument("--subdivide", action="store_true", help="上限以下の字と --recheck 指定字で長い線を分割して再探索")
+    parser.add_argument("--limit", type=float, default=95, help="対象の上限点（含む）")
     args = parser.parse_args()
+    limit = args.limit
+    if not 0 <= limit <= 99.95:
+        parser.error("invalid score limit")
     if not 0 <= args.shard < args.shards:
         parser.error("invalid shard")
     check_font(args.font)
     rows = load(args.catalog)
-    merged = merge(rows, args.merge) if args.merge else None
-    low = sorted((r for r in rows.values() if r["score"] <= 95), key=lambda r: r["score"])
+    merged = merge(rows, args.merge, limit) if args.merge else None
+    low = sorted((r for r in rows.values() if r["score"] <= limit), key=lambda r: r["score"])
     with sync_playwright() as pw, args.output.open("x", encoding="utf8") as out:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
         handle = renderer(browser, args.font)
         if merged is not None:
             with args.output.with_suffix(".csv").open("x", encoding="utf8", newline="") as report:
-                verify(handle, rows, merged, report)
+                verify(handle, rows, merged, report, limit)
             for row in merged.values():
                 print(json.dumps(row, ensure_ascii=False), file=out)
             browser.close()
             return
         for row in low[args.shard::args.shards]:
             best = improve(handle, row)
-            if best["score"] <= 95:
+            if best["score"] <= limit:
                 best = improve(handle, best, 650, restart=True)
-            if best["score"] <= 95:
+            if best["score"] <= limit:
                 best = improve(handle, best, 550, wide=True)
-            if row["char"] in args.recheck:
+            rechecking = row["char"] in args.recheck
+            if rechecking:
                 best = recheck(handle, best)
+            if args.subdivide and (best["score"] <= limit or rechecking):
+                best = subdivide(handle, best)
             print(json.dumps(best, ensure_ascii=False), file=out, flush=True)
             print(row["char"], row["score"], best["score"], flush=True)
         browser.close()

@@ -1,3 +1,4 @@
+import csv
 import json
 import os
 import shutil
@@ -14,7 +15,7 @@ from draw import trajectory
 from fold_routes import alternatives, fold, improve
 from local_score import mouse_widths, renderer, replay
 from optimize_site import SEARCH, optimize, refine_97
-from refine_low import improve as improve_low, merge
+from refine_low import improve as improve_low, merge, subdivide
 from site_catalog import ROOT, CHARS, TIMED_WIDTH, check_font, load, route_id, validate
 from site_routes import build, estimate, measure, trace
 
@@ -30,7 +31,7 @@ class SiteTest(unittest.TestCase):
             self.assertEqual(speed, row["speed"], char)
             self.assertEqual(round(seconds, 3), row["seconds"], char)
             self.assertLess(seconds, 10, char)
-            self.assertGreater(row["score"], 0, char)
+            self.assertGreaterEqual(row["score"], 96, char)
 
     def test_audit(self):
         report = dict(rounds=[dict(index=1, char="敵", status="clicked"),
@@ -71,6 +72,36 @@ class SiteTest(unittest.TestCase):
                 shard.write_text(json.dumps(invalid), encoding="utf8")
                 with self.assertRaises(ValueError):
                     merge(original, [shard])
+
+    def test_low_limit_inclusive(self):
+        saved = load()
+        rows = {"認": dict(saved["認"], score=95.99), "木": dict(saved["木"], score=96)}
+        with tempfile.TemporaryDirectory() as folder:
+            shard = Path(folder)/"band.jsonl"
+            shard.write_text(json.dumps(rows["認"]), encoding="utf8")
+            self.assertEqual(merge(rows, [shard], limit=95.99), rows)
+            with self.assertRaises(ValueError):
+                merge(rows, [shard])
+            with self.assertRaises(ValueError):
+                merge(rows, [shard], limit=96)
+
+    def test_subdivide(self):
+        line = [[30, 10], [30, 40], [35, 40]]
+        row = dict(paths=[line])
+        with patch("refine_low.improve", return_value=row) as search:
+            self.assertIs(subdivide(None, row), row)
+            dense = search.call_args.kwargs["initial"]
+            self.assertEqual(dense, [[[30, 10], [30, 20], [30, 30], [30, 40], [35, 40]]])
+            self.assertEqual(len(row["paths"][0]), 3)
+
+    def test_score_sheet(self):
+        rows = load()
+        with (ROOT/"docs/site-scores.csv").open(encoding="utf8", newline="") as f:
+            sheet = list(csv.DictReader(f))
+        self.assertEqual([r["char"] for r in sheet], list(rows))
+        for record in sheet:
+            row = rows[record["char"]]
+            self.assertEqual(record, {k: str(v) for k, v in row.items() if k != "paths"})
 
     def test_low_final_scoring(self):
         row = dict(char="首", paths=[[[10, 10], [20, 10]]], speed=285, score=95)
