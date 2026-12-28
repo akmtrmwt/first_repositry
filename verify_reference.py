@@ -6,15 +6,7 @@ from playwright.sync_api import sync_playwright
 
 from draw import SITE
 
-CHECK = """
-async image => {
-    await image.decode();
-    const label = image.closest('[role="img"]').getAttribute('aria-label');
-    const char = label.replace(/^お手本\\s*/, '');
-    if (Array.from(char).length !== 1) throw Error('お題を取得できません');
-    const loaded = await document.fonts.load('600 189px "Bimoji Klee"', char);
-    if (!loaded.length) throw Error('Bimoji Klee が未ロードです');
-
+RENDER = """
     function surface(n) {
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = n;
@@ -24,14 +16,7 @@ async image => {
         const n = ctx.canvas.width;
         return ctx.getImageData(0, 0, n, n).data.filter((_, i) => i % 4 === 3);
     }
-    const n = image.naturalWidth;
-    if (n !== 128 || image.naturalHeight !== n) throw Error('見本サイズが変わりました');
-    const model = surface(n);
-    model.drawImage(image, 0, 0);
-    const actual = alpha(model);
-    if (!actual.some(a => a > 20)) throw Error('見本が空です');
-
-    function compare(family) {
+    function render(char, family, side, n = 128) {
         const ctx = surface(256);
         ctx.font = '600 189px ' + family;
         ctx.textAlign = 'center';
@@ -48,17 +33,39 @@ async image => {
         });
         const w = right-left+1, h = bottom-top+1;
         if (w <= 0 || h <= 0) throw Error('空の字形です');
-        const scale = 0.7*n / Math.max(w, h);
+        const scale = side / Math.max(w, h);
         const out = surface(n);
         out.drawImage(ctx.canvas, left, top, w, h, (n-w*scale)/2, (n-h*scale)/2,
                       w*scale, h*scale);
-        const guess = alpha(out);
+        return {pixels:alpha(out), bounds:[w,h]};
+    }
+"""
+
+CHECK = """
+async image => {
+    await image.decode();
+    const label = image.closest('[role="img"]').getAttribute('aria-label');
+    const char = label.replace(/^お手本\\s*/, '');
+    if (Array.from(char).length !== 1) throw Error('お題を取得できません');
+    const loaded = await document.fonts.load('600 189px "Bimoji Klee"', char);
+    if (!loaded.length) throw Error('Bimoji Klee が未ロードです');
+
+""" + RENDER + """
+    const n = image.naturalWidth;
+    if (n !== 128 || image.naturalHeight !== n) throw Error('見本サイズが変わりました');
+    const model = surface(n);
+    model.drawImage(image, 0, 0);
+    const actual = alpha(model);
+    if (!actual.some(a => a > 20)) throw Error('見本が空です');
+
+    function compare(family) {
+        const {pixels:guess, bounds} = render(char, family, 0.7*n);
         let different = 0, total = 0;
         actual.forEach((a, i) => {
             total += Math.abs(a-guess[i]);
             if (a !== guess[i]) different++;
         });
-        return {different, meanAbsoluteError: total/actual.length, bounds:[w,h]};
+        return {different, meanAbsoluteError: total/actual.length, bounds};
     }
     return {char, pixels:actual.length, model:compare('"Bimoji Klee"'), control:compare('serif')};
 }

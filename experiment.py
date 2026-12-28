@@ -99,10 +99,18 @@ BALANCED = {
 }
 
 
+FITTED = {
+    "fitted": (225, 7, 1, 0, "fitted"),
+    "fitted_fast": (290, 8, 1, 0, "fitted"),
+    "fitted_repeat": (225, 7, 1, 0, "fitted"),
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     for option, cases, description in [
+        ("--fitted", FITTED, "お手本との面積差を最小化した木"),
         ("--combined", COMBINED, "縮小と払いを組み合わせて比較"),
         ("--aligned", ALIGNED, "中心線と縦画の補正を比較"),
         ("--precise", PRECISE, "断面のずれを補正して比較"),

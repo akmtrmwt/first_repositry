@@ -84,3 +84,13 @@ class DrawingTest(unittest.TestCase):
         self.assertEqual(len(rows), 23)
         for stroke, _, delta in rows:
             self.assertEqual(delta, 0 if stroke == "縦" else 1)
+
+    def test_fitted_ki(self):
+        import numpy as np
+        from draw import PROFILES
+        from fit_ki import SEED
+
+        profile = PROFILES["fitted"]
+        self.assertEqual(list(map(len, profile)), list(map(len, SEED)))
+        self.assertLessEqual(np.max(abs(np.concatenate(profile) - np.concatenate(SEED))), .751)
+        self.assertEqual(len(trajectory("木", 1, 0, 0, profile="fitted")), 4)
