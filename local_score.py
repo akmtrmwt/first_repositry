@@ -1,6 +1,7 @@
 """Independent offline replay of normalized, width-bearing handwriting samples."""
 import argparse
 import base64
+import hashlib
 import json
 import math
 import shutil
@@ -109,12 +110,27 @@ def score(images, *, details=False):
 def renderer(browser, font):
     page = browser.new_page(offline=True)
     js = Path(__file__).with_name("raster.js").read_text(encoding="utf8")
+    raw = font.read_bytes()
+    # The site's subset has no 鬱. Avoid silently measuring a system fallback.
+    subset = hashlib.sha256(raw).hexdigest() == "b1ff3f970ca9b82329a39329781c90baf7a57268c73331b3ba3fb564b6f9dce0"
     page.evaluate("""async data => {
         const face = new FontFace("Bimoji Klee","url(data:font/woff2;base64,"+data+")",
                                   {weight:"600"});
         document.fonts.add(await face.load());
-    }""", base64.b64encode(font.read_bytes()).decode())
-    return page.evaluate_handle("() => {" + RENDER + "\nreturn (" + js + ")}")
+    }""", base64.b64encode(raw).decode())
+    return page.evaluate_handle("""subset => {""" + RENDER + """
+        const paint = (""" + js + """);
+        return data => {
+            if (subset && data.char === '鬱') throw Error('鬱 requires the full Klee One SemiBold font');
+            return paint(data);
+        };
+    }""", subset)
+
+
+def base_width(char):
+    # Use the model character's stroke count, independent of pen lifts in a trial.
+    count = len(GLYPHS[char])
+    return .021 if count >= 22 else .025 if count >= 16 else .029 if count >= 11 else .033
 
 
 def mouse_widths(stroke, base=.033):
@@ -146,7 +162,8 @@ def replay(handle, received, rebuild=False, *, details=False):
     if rebuild:
         if received["char"] not in GLYPHS:
             raise ValueError("この文字のマウス線幅は未対応です")
-        received = dict(received, strokes=[mouse_widths(s) for s in received["strokes"]])
+        width = base_width(received["char"])
+        received = dict(received, strokes=[mouse_widths(s, width) for s in received["strokes"]])
     return score(handle.evaluate("(render, input) => render(input)", received), details=details)
 
 

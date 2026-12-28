@@ -13,8 +13,10 @@ from playwright.sync_api import sync_playwright
 
 SITE = "https://mana11.app/bimoji/"
 LOCAL = Path(__file__).with_name("practice.html")
+DENSE = json.loads((LOCAL.parent / "profiles/dense-base.json").read_text(encoding="utf8"))
 # 用紙を 100 x 100 としたときの各画の折れ点
 GLYPHS = {
+    **DENSE,
     "田": [[(17, 23), (19, 80)], [(18, 25), (83, 22), (80, 74)],
           [(50, 25), (50, 73)], [(19, 49), (81, 47)], [(19, 74), (82, 72)]],
     "林": [[(19, 39), (43, 37)], [(33, 18), (33, 80)],
@@ -117,7 +119,7 @@ def trajectory(char, scale, dx, dy, sweep=0, profile="base"):
             raise ValueError("ta は田専用です")
         glyph = TA_PROFILES["double"]["paths"]
     elif profile == "optimized" and char != "木":
-        for filename in ("others.json", "complex.json"):
+        for filename in ("others.json", "complex.json", "dense.json"):
             profiles = json.loads((LOCAL.parent / "profiles" / filename).read_text(encoding="utf8"))
             if char in profiles:
                 glyph = profiles[char]
@@ -215,7 +217,9 @@ def main():
     if args.spacing is None:
         args.spacing = 7 if args.profile in ("optimized", "ta") else 4
     if args.speed is None:
-        args.speed = 225 if args.profile == "optimized" else 0
+        args.speed = 0
+        if args.profile == "optimized":
+            args.speed = 300 if args.char in DENSE else 225
         if args.profile == "ta":
             args.speed = TA_PROFILES["double"]["speeds"]
     strokes = trajectory(args.char, args.scale, args.dx, args.dy, args.sweep, args.profile)

@@ -11,7 +11,7 @@ import numpy as np
 from playwright.sync_api import sync_playwright
 
 from draw import GLYPHS, PROFILES
-from local_score import mouse_widths, renderer, replay
+from local_score import base_width, mouse_widths, renderer, replay
 from skeleton import geometry
 
 SIDE = 344
@@ -42,7 +42,7 @@ def samples(paths, speed=SPEED, spacing=GAP, side=SIDE, char="木"):
 def objective(handle, char="木"):
     # Evaluate only the fixed-width path branch during search, then replay finalists.
     source = samples(GLYPHS[char], char=char)
-    source["strokes"] = list(map(mouse_widths, source["strokes"]))
+    source["strokes"] = [mouse_widths(s, base_width(char)) for s in source["strokes"]]
     ref = handle.evaluate("(render, data) => render(data).ref", source)
     box = np.array(ref["bounds"])
     target = box * (179.2/max(box))
@@ -53,7 +53,7 @@ def objective(handle, char="木"):
         data = samples(paths, char=char)
         if data["strokes"][-1][-1]["t"] > 8200:
             return 0
-        data["strokes"] = list(map(mouse_widths, data["strokes"]))
+        data["strokes"] = [mouse_widths(s, base_width(char)) for s in data["strokes"]]
         encoded, bounds, wobble = handle.evaluate("""(render, data) => {
             const {path,wobble}=render(data);
             return [btoa(String.fromCharCode(...path.pixels)),path.bounds,wobble];

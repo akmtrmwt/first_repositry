@@ -7,7 +7,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from draw import GLYPHS, LOCAL, PROFILES, draw
+from draw import DENSE, GLYPHS, LOCAL, PROFILES, draw
 from local_score import renderer, replay
 from optimize_ki import GAP, SIDE, SPEED
 
@@ -38,10 +38,17 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--ta", action="store_true", help="田の中心線・速度・探索結果を比較")
     group.add_argument("--batch", action="store_true", help="文字別の軌跡を初期値と比較")
+    parser.add_argument("--char", choices=GLYPHS, help="--batch の対象を1文字に限定")
     args = parser.parse_args()
+    if args.char and not args.batch:
+        parser.error("--char requires --batch")
     if args.save:
         args.save.mkdir(exist_ok=True, parents=True)
     paths = json.loads(args.candidate.read_text())
+    if args.char:
+        if args.char not in paths:
+            parser.error("candidate does not contain the selected character")
+        paths = {args.char: paths[args.char]}
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
         handle = renderer(browser, args.font)
@@ -67,7 +74,8 @@ def main():
             browser.close()
             return
         if args.batch:
-            cases = [(char, SPEED, GLYPHS[char], route) for char, route in paths.items()]
+            cases = [(char, 300 if char in DENSE else SPEED, GLYPHS[char], route)
+                     for char, route in paths.items()]
         else:
             cases = [("木", speed, PROFILES["fitted"], paths) for speed in (SPEED, 180, 280)]
         for char, speed, baseline, candidate in cases:
@@ -75,7 +83,7 @@ def main():
             prefix = char + "-" if args.batch else ""
             for name, route in ((base_name, baseline), ("candidate", candidate)):
                 save = args.save / f"{prefix}{name}-{speed}.json" if args.save else None
-                result = run(page, handle, route, speed, save, char)
+                result = run(page, handle, route, speed, save, char, details=char in DENSE)
                 row = dict(profile=name, **result)
                 if args.batch:
                     row = dict(char=char, **row)

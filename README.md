@@ -9,11 +9,12 @@
 [「一・十・三・日・大」の描画結果](docs/other-glyphs.md) も比較しました。
 [「田・林・時」の得点と描画時間](docs/complex-glyphs.md) では5画から10画までを試しました。
 [「田」の中心線と線幅の調整](docs/ta.md) で97.69点を記録した経路は `python draw.py 田 --profile ta --show` で描けます。
+[「鬱」29画と「議」20画の実験](docs/dense.md) では「鬱」のみ同書体の完全版で参考測定しました。
 「木」のローカル採点向けには `python draw.py 木 --profile optimized --show` を使います。
 [探索方法とブラウザ実測](docs/optimization.md) に新旧経路の比較をまとめました。
 従来の `fitted` はサイトのオフライン採点で96.19点と95.80点を記録した設定です。
 
-Python 3.12 と Playwright で「一」「十」「三」「日」「大」「木」「田」「林」「時」を一画ずつ描きます。
+Python 3.12 と Playwright で「一」「十」「三」「日」「大」「木」「田」「林」「時」「鬱」「議」を一画ずつ描きます。
 仮想環境で以下を実行します。PATH に chromium がある場合はそちらを優先します。
 
 ```sh

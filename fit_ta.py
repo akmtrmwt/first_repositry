@@ -10,7 +10,7 @@ import numpy as np
 from playwright.sync_api import sync_playwright
 
 from draw import LOCAL
-from local_score import mouse_widths, renderer, score
+from local_score import base_width, mouse_widths, renderer, score
 from optimize_ki import samples
 
 
@@ -51,15 +51,15 @@ def measure(mask):
     return paths, [vw[0], (hw[0]+vw[2])/2, vw[1], hw[1], hw[2]]
 
 
-def evaluate(handle, paths, speeds):
-    data = samples(paths, char="田")
+def evaluate(handle, paths, speeds, char="田"):
+    data = samples(paths, char=char)
     elapsed = 0
     for i, (line, speed) in enumerate(zip(data["strokes"], speeds, strict=True)):
         start = line[0]["t"]
         for p in line:
             p["t"] = elapsed+(p["t"]-start)*225/speed
         elapsed = line[-1]["t"]
-        data["strokes"][i] = mouse_widths(line)
+        data["strokes"][i] = mouse_widths(line, base_width(char))
     images = handle.evaluate("""(render,data) => {
         const out = render(data);
         for (const k of ['ref','ink','path'])
