@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds}) => {
+(render, {char, paths, rounds, fine=false, restart=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -131,24 +131,28 @@
         if (next.extra>=best.extra) break;
         best=next;
     }
-    let seed=char.codePointAt(0);
+    let seed=char.codePointAt(0)+(fine?1000003:0)+(restart?7919:0);
     const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
     const base=best.lines;
     for (let step=0;step<rounds;step++) {
         let trial;
-        if (step<4) {
+        if (!fine && step<4) {
             const scale=[1.025,1.05,.975,1.015][step];
             trial=base.map(line=>line.map(p=>p.map(v=>round(50+(v-50)*scale))));
         } else {
             trial=best.lines.slice();
             const i=Math.floor(random()*paths.length);
             const line=trial[i]=trial[i].slice(), j=Math.floor(random()*line.length);
-            const move=[random()*2-1,random()*2-1];
+            const amplitude=fine ? [.35,.65,1,.5][step%4] : 1;
+            const move=[random()*2-1,random()*2-1].map(d=>d*amplitude);
             for (let k=Math.max(0,j-1);k<=Math.min(j+1,line.length-1);k++)
                 line[k]=line[k].map((v,axis)=>round(v+move[axis]*(k===j?1:.3)));
         }
         const next=evaluate(trial);
-        if (next.value>best.value) best=next;
+        if (next.value>best.value) {
+            best=next;
+            if (fine && best.value>=.973) break;
+        }
     }
     return best.lines;
 }

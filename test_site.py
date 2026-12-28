@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 from audit_duel import compare
 from draw import trajectory
 from local_score import mouse_widths, renderer, replay
-from optimize_site import optimize
+from optimize_site import optimize, refine_97
 from site_catalog import ROOT, CHARS, TIMED_WIDTH, check_font, load, validate
 from site_routes import build, estimate, measure, trace
 
@@ -51,6 +51,36 @@ class SiteTest(unittest.TestCase):
         with patch("optimize_site.search", return_value=row) as search:
             self.assertIs(optimize(handle, boundary), row)
             search.assert_called_once_with(handle, boundary, row["paths"], 40)
+
+    def test_refine_97_band(self):
+        handle = Mock()
+        with patch("optimize_site.search") as search:
+            for score in (95.99, 97, 99.12):
+                row = dict(score=score)
+                self.assertIs(refine_97(handle, row), row)
+            search.assert_not_called()
+            for score in (96, 96.99):
+                row = dict(score=score, paths=[])
+                search.return_value = dict(score=97)
+                refine_97(handle, row)
+                search.assert_called_with(handle, row, row["paths"], 40, fine=True)
+
+    def test_retry_uses_best_paths_and_original_budget(self):
+        row = dict(score=96.1, paths=["original"])
+        first = dict(score=96.8, paths=["improved"])
+        handle = Mock()
+        with patch("optimize_site.search", side_effect=[first, row]) as search:
+            self.assertIs(refine_97(handle, row), first)
+            search.assert_called_with(handle, row, first["paths"], 40, fine=True, restart=True)
+
+    def test_fine_rejects_slow_or_lower(self):
+        row = dict(load()["一"], score=96.5, seconds=1.0)
+        handle = Mock()
+        handle.evaluate.return_value = [[[20, 50], [80, 50]]]
+        with patch("optimize_site.measure") as measure:
+            for score, seconds in ((96.5, 1), (96.1, 1), (97.9, 1.51)):
+                measure.return_value = dict(score=score, seconds=seconds, speed=285, lines=1)
+                self.assertIs(refine_97(handle, row), row)
 
     def test_site_lookup(self):
         with self.assertRaises(ValueError):
@@ -115,5 +145,6 @@ class SiteTest(unittest.TestCase):
                 self.assertEqual(result["score"], points, char)
             saved = load()
             for row in map(json.loads, output.read_text().splitlines()):
-                self.assertEqual(optimize(handle, row), saved[row["char"]])
+                initial = optimize(handle, row)
+                self.assertEqual(refine_97(handle, initial), saved[row["char"]])
             browser.close()
