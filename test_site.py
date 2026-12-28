@@ -11,6 +11,7 @@ from playwright.sync_api import sync_playwright
 
 from audit_duel import compare
 from draw import trajectory
+from fold_routes import alternatives, fold, improve
 from local_score import mouse_widths, renderer, replay
 from optimize_site import optimize, refine_97
 from site_catalog import ROOT, CHARS, TIMED_WIDTH, check_font, load, validate
@@ -105,6 +106,42 @@ class SiteTest(unittest.TestCase):
                 measure.return_value = dict(score=score, seconds=seconds, speed=285, lines=1)
                 self.assertIs(refine_97(handle, row), row)
 
+    def test_fold_geometry(self):
+        for line in ([[10, 50], [90, 50]], [[50, 10], [50, 90]],
+                     [[10, 10], [50, 50], [90, 90]]):
+            points = np.array(fold(line, 2))
+            self.assertEqual(points.shape, (16, 2))
+            np.testing.assert_allclose(points[[0, -1]].mean(axis=0), line[0])
+            np.testing.assert_allclose(points[[7, 8]].mean(axis=0), line[-1])
+            self.assertAlmostEqual(np.linalg.norm(points[0]-points[-1]), 2, delta=.015)
+
+    def test_fold_options(self):
+        paths = [[[10, 10], [20, 10]], [[10, 20], [20, 35], [30, 20]],
+                 [[30, 20], [30, 40]], [[10, 90], [19, 90]]]
+        groups = [option["indices"] for option in alternatives(paths)]
+        self.assertEqual(groups, [[0], [2], [0, 2]]*2)
+        self.assertFalse(list(alternatives([[[10, 50], [90, 50]]]*8)))
+
+    def test_fold_filtered_by_score(self):
+        row = dict(char="乙", paths=[[[10, 50], [90, 50]]], score=97, source="auto")
+        handle = Mock()
+        handle.evaluate.return_value = [fold(row["paths"][0], 2)]
+        with patch("fold_routes.measure", return_value=dict(score=97)):
+            self.assertIs(improve(handle, row), row)
+        handle.evaluate.return_value = None
+        self.assertIs(improve(handle, row), row)
+
+    def test_folded_numerals(self):
+        rows = load()
+        handle = Mock()
+        for char, count in zip("二三十", (2, 3, 2)):
+            row = rows[char]
+            self.assertEqual(row["lines"], count)
+            self.assertGreaterEqual(row["score"], 99)
+            self.assertEqual(row["source"], "fold")
+            self.assertIs(improve(handle, row), row)
+        handle.evaluate.assert_not_called()
+
     def test_ichi_return(self):
         row = load()["一"]
         self.assertGreaterEqual(row["score"], 99)
@@ -178,5 +215,14 @@ class SiteTest(unittest.TestCase):
             for row in map(json.loads, output.read_text().splitlines()):
                 initial = optimize(handle, row)
                 previous = refine_97(handle, initial)
-                self.assertEqual(refine_97(handle, previous, band=95), saved[row["char"]])
+                refined = refine_97(handle, previous, band=95)
+                self.assertEqual(improve(handle, refined), saved[row["char"]])
+            for char in "二三十":
+                row = saved[char]
+                report = {}
+                actual = measure(handle, char, row["paths"], report=report)
+                self.assertEqual(actual["score"], row["score"])
+                self.assertEqual(report["branch"], "layout")
+                loss = sum(v for k, v in report.items() if k.endswith("_loss") and k != "worst_cell_loss")
+                self.assertAlmostEqual(100 - loss, actual["score"])
             browser.close()

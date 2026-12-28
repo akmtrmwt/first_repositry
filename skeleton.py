@@ -125,7 +125,7 @@ def fragmentation_loss(ref, path, quality):
     return min(.14, .035*(extra + persistent), .6*(quality - .55))
 
 
-def geometry(ref, path, ref_box, path_box, area):
+def geometry(ref, path, ref_box, path_box, area, *, report=None):
     a, b = features(ref), features(path)
     if not len(a) or not 0 < len(b) <= 2400:
         return 0
@@ -162,4 +162,20 @@ def geometry(ref, path, ref_box, path_box, area):
               -bars_penalty-distant)
     agreement = .69+.31*similarity-.85*missing-.4*penalty-distant
     quality = max(.11*area, mixed, strict, min(layout, agreement))
-    return quality - fragmentation_loss(ref, path, quality)
+    split = fragmentation_loss(ref, path, quality)
+    if report is not None:
+        distribution = .28*abs(diff[:, 2])
+        direction = .31*np.linalg.norm(diff[:, :2], axis=1)
+        worst = int(np.argmax(distribution + direction))
+        report.update(branch="layout" if quality == layout else
+                      "agreement" if quality == agreement else "other",
+                      layout=100*layout, agreement=100*agreement,
+                      mass_loss=100*distribution.sum(), direction_loss=100*direction.sum(),
+                      length_loss=80*max(0, length-.11),
+                      aspect_loss=36*max(0, aspect-.12),
+                      crossing_loss=100*max(0, changes-.12),
+                      bar_loss=100*bars_penalty, distant_loss=100*distant,
+                      worst_row=1+worst//4, worst_col=1+worst%4,
+                      worst_cell_loss=100*(distribution[worst]+direction[worst]),
+                      split_loss=100*split)
+    return quality - split

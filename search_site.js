@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -124,7 +124,25 @@
             (path.origin[k]+path.bounds[k]/2+(v-63.5)*scale)*100/256)));
     }
     let best=evaluate(paths);
-    for (let i=0;i<5 && best.extra;i++) {
+    // Compare folded alternatives on the same reference grid. Keep the original
+    // as a benchmark, but refine only a route that actually contains a return.
+    let focus=[];
+    if (folds) {
+        const baseline=best.value;
+        let winner=null;
+        for (const {indices, lines} of folds) {
+            const trial=paths.slice();
+            indices.forEach((index,k)=>trial[index]=lines[k]);
+            const state=evaluate(trial);
+            if (!winner || state.value>winner.value) {
+                winner=state;
+                focus=indices;
+            }
+        }
+        if (!winner || winner.value<baseline-.018) return null;
+        best=winner;
+    }
+    for (let i=0;i<5 && !folds && best.extra;i++) {
         const line=bridge(best);
         if (!line) break;
         const next=evaluate([...best.lines,line]);
@@ -141,7 +159,9 @@
             trial=base.map(line=>line.map(p=>p.map(v=>round(50+(v-50)*scale))));
         } else {
             trial=best.lines.slice();
-            const i=Math.floor(random()*paths.length);
+            const i=focus.length && step%3
+                ? focus[Math.floor(random()*focus.length)]
+                : Math.floor(random()*paths.length);
             const line=trial[i]=trial[i].slice(), j=Math.floor(random()*line.length);
             const amplitude=fine ? [.35,.65,1,.5][step%4] : 1;
             const move=[random()*2-1,random()*2-1].map(d=>d*amplitude);
@@ -151,7 +171,7 @@
         const next=evaluate(trial);
         if (next.value>best.value) {
             best=next;
-            if (fine && best.value>=.973) break;
+            if (fine && best.value>=goal) break;
         }
     }
     return best.lines;

@@ -44,7 +44,13 @@ class ScoreTest(unittest.TestCase):
         box = np.array([98, 98])
         self.assertLess(thin(mask).sum(), mask.sum())
         self.assertAlmostEqual(geometry(mask, mask, box, box, 1), 1)
-        self.assertLess(geometry(mask, np.roll(mask, 10, axis=0), box, box, .5), 1)
+        shifted = np.roll(mask, 10, axis=0)
+        report = {}
+        score = geometry(mask, shifted, box, box, .5, report=report)
+        self.assertLess(score, 1)
+        self.assertEqual(score, geometry(mask, shifted, box, box, .5))
+        terms = ("mass", "direction", "length", "aspect", "crossing", "bar", "distant")
+        self.assertAlmostEqual(sum(report[t + "_loss"] for t in terms), 100 - report["layout"])
 
     def test_widths_from_mouse_samples(self):
         self.assertEqual(len(FILES), 9)

@@ -69,7 +69,7 @@ def placement(shape, offset, ratio):
     return rounded(shape/(1+position_loss**2)/(1+size_loss**2))
 
 
-def score(images, *, details=False):
+def score(images, *, details=False, report=None):
     def mask(field):
         pixels = np.array(images[field]["pixels"]).reshape(128, 128)/255
         return np.where(pixels > .08, pixels, 0).astype(np.float32).astype(float)
@@ -97,12 +97,17 @@ def score(images, *, details=False):
     distortion = max(.55, 1-.26*max(0, max(aspect, 1/aspect)-1.4))
     penalty = excess*fill*small
     area = ((.46*f1+.34*iou+.2*tight)*penalty*faint*distortion)**.94
-    shape = geometry(ref, path, target, np.array(images["path"]["bounds"]), area)
+    shape = geometry(ref, path, target, np.array(images["path"]["bounds"]), area, report=report)
     raw = math.floor(shape*(1-images["wobble"])*penalty*min(1, ratio/.3)*10000)
     cents = min(9995, raw, ink_cap(a, b, fine, ink, coverage, shape))
     result = dict(score=placement(cents, offset, scale)/100, recall=rounded(100*recall),
                 precision=rounded(100*precision), ink=rounded(100*ratio),
                 size=rounded(100*scale), offset=rounded(100*math.hypot(*offset)))
+    if report is not None:
+        centered = placement(cents, (0, 0), scale)/100
+        report.update(wobble_loss=100*shape*images["wobble"],
+                      ink_and_rounding_loss=100*shape*(1-images["wobble"])-cents/100,
+                      size_loss=cents/100-centered, offset_loss=centered-result["score"])
     if details:
         result.update(area=float(area), geometry=float(shape))
     return result

@@ -115,7 +115,7 @@ def estimate(paths):
     return speed, length/speed + .05*len(paths)
 
 
-def measure(handle, char, routes):
+def measure(handle, char, routes, *, report=None):
     speed, seconds = estimate(routes)
     data = samples(routes, speed=speed, char=char)
     data["mode"] = "timed"
@@ -128,7 +128,7 @@ def measure(handle, char, routes):
     }""", data)
     for k in ("ref", "ink", "path"):
         images[k]["pixels"] = np.frombuffer(base64.b64decode(images[k]["pixels"]), dtype=np.uint8)
-    result = score(images)
+    result = score(images, report=report)
     return dict(speed=speed, seconds=round(seconds, 3), lines=len(routes),
                 points=sum(map(len, data["strokes"])), **result)
 
