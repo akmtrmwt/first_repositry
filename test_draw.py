@@ -29,3 +29,24 @@ class DrawingTest(unittest.TestCase):
                     page.get_by_role("button").click()
                     self.assertEqual(paper.evaluate(pixel, [x*9, y*9]), 0)
             browser.close()
+
+    def test_sweep(self):
+        base = trajectory("木", 1, 0, 0)
+        adjusted = trajectory("木", 1, 0, 0, 4)
+        self.assertEqual(base[:3], adjusted[:3])
+        self.assertEqual(base[-1][0], adjusted[-1][0])
+        self.assertEqual(adjusted[-1][-1], (.84, .72))
+        with self.assertRaises(ValueError):
+            trajectory("日", 1, 0, 0, 4)
+
+    def test_metrics(self):
+        from experiment import metrics
+        text = """今日の1位 99.95点
+        84.27
+        点
+        評価 A 字の大きさ お手本の103% 中心のずれ 用紙の幅の1%
+        お手本再現 87% はみ出し少 94% インク量比 85%"""
+        self.assertEqual(metrics(text), dict(score=84.27, size=103, offset=1,
+                                             recall=87, precision=94, ink=85))
+        with self.assertRaises(ValueError):
+            metrics(text[:-1])
