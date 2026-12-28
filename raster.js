@@ -1,5 +1,5 @@
 // Render recorded normalized points in an isolated Chromium page.
-({strokes, char}) => {
+({strokes, char, pathOnly=false}) => {
     const middle = (a,b) => a.map((v,i) => (v+b[i])/2);
     const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
     let turns = 0, reversal = 0;
@@ -46,9 +46,11 @@
         }
         return normalize(ctx,104);
     }
+    const loss = () => Math.min(.32,2*Math.max(0,reversal/Math.max(12,turns)-.007));
+    if (pathOnly) return {path:raster(.029), wobble:loss()};
     const ref = render(char,'"Bimoji Klee"',104);
     const ink = raster(null), path = raster(.029);
     const pack = item => ({...item, pixels:Array.from(item.pixels)});
     return {ref:pack(ref), ink:pack(ink), path:pack(path),
-            wobble:Math.min(.32,2*Math.max(0,reversal/Math.max(12,turns)-.007))};
+            wobble:loss()};
 }

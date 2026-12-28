@@ -32,9 +32,10 @@ class DuelTest(unittest.TestCase):
             </script>""")
             self.assertIsNone(current(page))
             page.locator('[role=timer]').evaluate("e=>e.textContent='残り 15 秒'")
-            rows = {c:dict(paths=[[[40, 50], [60, 50]]], seconds=.3, speed=285) for c in "一十木田議"}
+            rows = {c:dict(paths=[[[40, 50], [60, 50]]], seconds=.3, speed=285, score=95.12) for c in "一十木田議"}
             report = dict(rounds=[])
             self.assertTrue(play(page, rows, report, timeout=12))
             self.assertEqual("".join(r["char"] for r in report["rounds"]), "一十木田議")
+            self.assertTrue(all(r["predicted"] == 95.12 for r in report["rounds"]))
             self.assertEqual(report["result"], "完了")
             browser.close()

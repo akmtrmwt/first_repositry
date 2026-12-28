@@ -1,4 +1,4 @@
-"""保存済みの対戦の各字を現在の経路の予測点と照合する。通信・対戦なし。"""
+"""保存済みの対戦の各字を対戦時の経路の予測点と照合する。通信・対戦なし。"""
 import argparse
 import json
 import re
@@ -6,10 +6,10 @@ from decimal import Decimal
 from pathlib import Path
 
 from duel_history import data_dir
-from site_catalog import load
+from site_catalog import ROOT
 
 
-def compare(report, catalog):
+def compare(report, baseline):
     rounds = {r["index"]: r for r in report["rounds"]}
     for label in report.get("scores", []):
         match = re.search(r"(\d+)字目「(.)」\s*自分\s*(\d+(?:\.\d+)?)点", label or "")
@@ -17,9 +17,12 @@ def compare(report, catalog):
             continue
         index, char, actual = match.groups()
         entry = rounds.get(int(index), {})
-        if entry.get("char") != char or entry.get("status") != "clicked" or char not in catalog:
+        if entry.get("char") != char or entry.get("status") != "clicked":
             continue
-        predicted = Decimal(str(catalog[char]["score"]))
+        prediction = entry.get("predicted", baseline.get(char))
+        if prediction is None:
+            continue
+        predicted = Decimal(str(prediction))
         yield index, char, predicted, Decimal(actual), Decimal(actual)-predicted
 
 
@@ -28,14 +31,14 @@ def main():
     parser.add_argument("files", nargs="*", type=Path, help="result.json（省略時は全履歴）")
     args = parser.parse_args()
     paths = args.files or sorted((data_dir()/"matches").glob("*/result.json"))
-    catalog = load()
+    baseline = json.loads((ROOT/"profiles/site-baseline.json").read_text(encoding="utf8"))
     errors = []
     for path in paths:
         report = json.loads(path.read_text(encoding="utf8"))
         if not report.get("scores"):
             continue
-        print(path.parent.name, " ".join(report.get("builds", [])), "字順 文字 現予測 実得点 実得点−予測")
-        rows = list(compare(report, catalog))
+        print(path.parent.name, " ".join(report.get("builds", [])), "字順 文字 予測 実得点 実得点−予測")
+        rows = list(compare(report, baseline))
         for index, char, predicted, actual, delta in rows:
             print(f"{index} {char} {predicted:.2f} {actual:.2f} {delta:+.2f}")
             errors.append(abs(delta))

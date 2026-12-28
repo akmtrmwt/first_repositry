@@ -56,6 +56,8 @@ def play(page, rows, report, timeout=180):
             if not row or row["seconds"]+1 > state["left"]:
                 entry["status"] = "unsupported" if not row else "late"
                 continue
+            if "score" in row:
+                entry["predicted"] = row["score"]
             paper = page.locator('.brush-sheet[data-closed="false"] canvas')
             side = paper.bounding_box()["width"]
             paths = [[(x/100, y/100) for x, y in line] for line in row["paths"]]

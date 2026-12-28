@@ -14,7 +14,10 @@ RENDER = """
     }
     function alpha(ctx) {
         const n = ctx.canvas.width;
-        return ctx.getImageData(0, 0, n, n).data.filter((_, i) => i % 4 === 3);
+        const rgba = ctx.getImageData(0, 0, n, n).data;
+        const a = new Uint8ClampedArray(n*n);
+        for (let i=0; i<a.length; i++) a[i]=rgba[4*i+3];
+        return a;
     }
     function render(char, family, side, n = 128) {
         const ctx = surface(256);

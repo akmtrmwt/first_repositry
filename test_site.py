@@ -4,7 +4,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 from playwright.sync_api import sync_playwright
@@ -12,7 +12,8 @@ from playwright.sync_api import sync_playwright
 from audit_duel import compare
 from draw import trajectory
 from local_score import mouse_widths, renderer, replay
-from site_catalog import CHARS, TIMED_WIDTH, check_font, load, validate
+from optimize_site import optimize
+from site_catalog import ROOT, CHARS, TIMED_WIDTH, check_font, load, validate
 from site_routes import build, estimate, measure, trace
 
 
@@ -34,9 +35,22 @@ class SiteTest(unittest.TestCase):
                               dict(index=2, char="乳", status="auto")],
                       scores=["1字目「敵」 自分 89.20点、相手 67.00点",
                               "2字目「乳」 自分 83.48点、相手 36.67点", None])
-        rows = list(compare(report, load()))
+        rows = list(compare(report, {"敵": 89.2}))
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][-1], 0)
+
+        report["rounds"][0]["predicted"] = 95.2
+        self.assertEqual(next(compare(report, {"敵": 89.2}))[-1], -6)
+
+    def test_search_threshold(self):
+        row = load()["一"]
+        handle = Mock()
+        self.assertIs(optimize(handle, row), row)
+        handle.evaluate.assert_not_called()
+        boundary = dict(row, score=95)
+        with patch("optimize_site.search", return_value=row) as search:
+            self.assertIs(optimize(handle, boundary), row)
+            search.assert_called_once_with(handle, boundary, row["paths"], 40)
 
     def test_site_lookup(self):
         with self.assertRaises(ValueError):
@@ -95,11 +109,11 @@ class SiteTest(unittest.TestCase):
             handle = renderer(browser, font)
             build(handle, "字一", output)
             expected = [89.20, 83.48, 80.98, 95.39, 79.46, 88.37, 90.29, 79.86, 94.81, 96.27]
-            catalog = load()
+            baseline = json.loads((ROOT/"fixtures/duel-baseline.json").read_text(encoding="utf8"))
             for char, points in zip("敵乳将略辛営電興矢判", expected, strict=True):
-                result = measure(handle, char, catalog[char]["paths"])
+                result = measure(handle, char, baseline[char])
                 self.assertEqual(result["score"], points, char)
-            browser.close()
             saved = load()
             for row in map(json.loads, output.read_text().splitlines()):
-                self.assertEqual(row, saved[row["char"]])
+                self.assertEqual(optimize(handle, row), saved[row["char"]])
+            browser.close()
