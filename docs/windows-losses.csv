@@ -1,5 +1,5 @@
 char,score,source,branch,layout,agreement,mass_loss,direction_loss,length_loss,aspect_loss,crossing_loss,bar_loss,distant_loss,worst_row,worst_col,worst_cell_loss,split_loss,perfect_geometry,wobble_loss,ink_and_rounding_loss,size_loss,offset_loss
-一,99.09,timed,layout,99.0948,99.8681,0.387,0.5182,0.0,0.0,0.0,0.0,0.0,3.0,4.0,0.196,0.0,99.95,0.0,0.0048,0.0,0.0
+一,99.95,inverse,layout,100.0,100.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,1.0,1.0,0,99.95,0.0,0.05,0.0,0.0
 丁,98.42,timed,layout,98.4224,99.4738,0.5169,1.0606,0.0,0.0,0.0,0.0,0.0,1.0,1.0,0.273,0.0,99.95,0.0,0.0024,0.0,0.0
 七,99.01,timed,layout,99.0198,99.738,0.3829,0.5974,0.0,0.0,0.0,0.0,0.0,3.0,1.0,0.1765,0.0,99.95,0.0,0.0098,0.0,0.0
 万,98.54,timed,layout,98.5456,99.3232,0.7349,0.7195,0.0,0.0,0.0,0.0,0.0,3.0,2.0,0.2601,0.0,99.95,0.0,0.0056,0.0,0.0

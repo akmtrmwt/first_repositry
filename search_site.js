@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -85,8 +85,8 @@
             mask[i]=1;
             active.push(i);
         }
-        const parts = groups(mask);
-        const persistent=timed && image!==ref && parts.length>target.parts.length
+        const parts = inverse ? [] : groups(mask);
+        const persistent=!inverse && timed && image!==ref && parts.length>target.parts.length
             ? Math.max(0,groups(mask,3).length-target.parts.length) : 0;
         let before;
         do {
@@ -104,6 +104,7 @@
                 active.length=keep;
             }
         } while (active.length<before);
+        if (inverse) return active;
         const stretch = [0,1].map(k=>Math.max(1/1.28,Math.min(1.28,
             ratio(ref.bounds,k)/ratio(image.bounds,k))));
         const grid = new Float64Array(48);
@@ -192,6 +193,33 @@
         }
         if (timed && points.length>=3) points.at(-1).width*=.8;
         return points;
+    }
+    if (inverse) {
+        if (!timed || char!=="一" || paths.length!==1)
+            throw Error("inverse search expects a timed single-stroke 一");
+        const desired=new Set(target);
+        function loss(line) {
+            const {path,wobble}=render({char,strokes:[samples(line)],pathOnly:true});
+            const pixels=features(path);
+            let diff=desired.size+pixels.length;
+            for (const k of pixels) if (desired.has(k)) diff-=2;
+            // Keep the aspect ratio inside the scorer's flat region for 一.
+            return diff+100*wobble+Math.max(0,path.bounds[1]-.14*path.bounds[0]);
+        }
+        let seed=variant;
+        const random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+        let best=paths[0], value=loss(best), current=best, cost=value, attempts=0;
+        while (attempts<rounds && value>0) {
+            // Permit neutral steps on plateaus, periodically reset to the best.
+            if (attempts%200===0) {current=best; cost=value;}
+            const line=current.slice(), j=Math.floor(random()*line.length);
+            const amplitude=[.1,.2,.45,.75][attempts++%4];
+            line[j]=line[j].map((v,k)=>Math.round((v+(random()*2-1)*amplitude*(k?1:1.3))*100)/100);
+            const next=loss(line);
+            if (next<cost || (next===cost && random()<.27)) {current=line; cost=next;}
+            if (next<value) {best=line; value=next;}
+        }
+        return {paths:[best],attempts};
     }
     const layers=variant ? {path:new WeakMap(), ink:new WeakMap()} : null;
     const retained=new WeakMap();
