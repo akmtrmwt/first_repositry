@@ -128,6 +128,8 @@ Windows の `duel.py` は [Windows向け経路](profiles/site-windows.jsonl) を
 [Windowsでの予測得点一覧](docs/windows-scores.csv) の before と after は同じWindowsのお手本で採点した最適化前後の値です。
 ほかのOSでは従来の `profiles/site.jsonl` を使います。`audit_duel.py --current` も同じ基準です。
 
+[中心線の逆算と検証結果](docs/windows-9995.md) では「一」「二」「三」のWindows基準のローカル予測が99.95点になりました。通常の対戦では計算済みの経路を読み込むため、再探索は不要です。
+
 ## Windowsのお手本で全字を再採点・最適化（任意）
 
 98点を目標にする場合は `python windows_routes.py --target98 --out runs/windows98` でWindows向けの保存経路から再探索します。再開時も `--target98` と同じ出力先を指定して `--resume` を追加します。

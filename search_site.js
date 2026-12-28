@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -128,7 +128,7 @@
                 }
         }
         for (const b of bars) b.width=b.right-b.left;
-        return {parts,length,points,grid:grid.map(v=>v/length),persistent,
+        return {parts,length,points,active,grid:grid.map(v=>v/length),persistent,
             counts:timed && crossings(image.pixels),
             bars:bars.filter(b=>b.width>=30 && b.n>.45*b.width).sort((a,b)=>a.h-b.h || a.width-b.width)};
     }
@@ -194,6 +194,71 @@
         if (timed && points.length>=3) points.at(-1).width*=.8;
         return points;
     }
+    if (inverse && typeof inverse==="object") {
+        // Fit all folded strokes jointly: changing one extreme point can
+        // change the normalization of every other stroke.
+        const {box, tips=false}=inverse;
+        const desired=new Set(target);
+        const cache={path:new WeakMap(), ink:new WeakMap()}, memo=new WeakMap();
+        function loss(lines) {
+            const strokes=lines.map(line=>{
+                if (!memo.has(line)) memo.set(line,samples(line));
+                return memo.get(line);
+            });
+            const {path,wobble}=render({char,strokes,pathOnly:true,layers:cache});
+            const missing=new Set(desired), errors=[];
+            for (const p of features(path)) if (!missing.delete(p)) errors.push(p);
+            for (const p of missing) errors.push(p);
+            const aspect=Math.abs(Math.log((path.bounds[0]/path.bounds[1])/(ref.bounds[0]/ref.bounds[1])));
+            const penalty=box ? 50*(Math.abs(path.bounds[0]-box[0])+Math.abs(path.bounds[1]-box[1])) : 80*aspect;
+            return {lines,errors,value:errors.length+100*wobble+penalty};
+        }
+        if (box && !tips) {
+            const raw=render({char,strokes:paths.map(samples),pathOnly:true}).path;
+            const scale=Math.max(...box)/Math.max(...raw.bounds);
+            const center=raw.origin.map((o,k)=>Math.round(o+(raw.bounds[k]-box[k])/2)+box[k]/2);
+            paths=paths.map(line=>line.map(point=>point.map((v,k)=>Math.round(
+                (center[k]+scale*(2.56*v-raw.origin[k]-raw.bounds[k]/2))*100/2.56)/100)));
+            // Allow for the round cap and antialiasing on the 256px canvas.
+            for (let k=0;k<2;k++) for (const sign of [-1,1]) {
+                const all=paths.flat().sort((a,b)=>sign*(b[k]-a[k]));
+                const limit=center[k]+sign*(box[k]/2-4.18);
+                for (const pt of all) if (sign*(pt[k]*2.56-limit)>0 || pt===all[0])
+                    pt[k]=Math.round(limit*100/2.56)/100;
+            }
+        }
+        let seed=variant;
+        const random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+        let best=loss(paths), current=best, attempts=0;
+        while (attempts<rounds && best.value>.1) {
+            if (attempts%(tips?80:160)===0) current=best;
+            const trial=current.lines.slice();
+            let i=Math.floor(random()*trial.length), j=Math.floor(random()*trial[i].length);
+            if (current.errors.length && random()<(tips?1:.8)) {
+                const pixel=current.errors[Math.floor(random()*current.errors.length)];
+                const x=50+(pixel%128-63.5)*.675, y=50+((pixel>>7)-63.5)*.675;
+                let min=Infinity;
+                trial.forEach((line,k)=>line.forEach(([u,v],m)=>{
+                    const d=(x-u)**2+(y-v)**2+random()*(tips?22:42);
+                    if (d<min){min=d;i=k;j=m;}
+                }));
+            }
+            const line=trial[i]=trial[i].slice();
+            const amp=(tips?[.25,.5,.9,1.45]:[.12,.3,.5,.8])[attempts++%4];
+            line[j]=line[j].map(v=>Math.round((v+(random()*2-1)*amp)*100)/100);
+            if (tips && attempts%2===0) {
+                const [x,y]=line[j];
+                line.forEach(([a,b],k)=>{
+                    if (k!==j && (x-a)**2+(y-b)**2<24 && random()<.66)
+                        line[k]=[a,b].map(v=>Math.round((v+(random()*2-1)*amp*1.5)*100)/100);
+                });
+            }
+            const next=loss(trial);
+            if (next.value<current.value || (next.value===current.value && random()<.28)) current=next;
+            if (next.value<best.value) best=next;
+        }
+        return {paths:best.lines,attempts,errors:best.errors};
+    }
     if (inverse) {
         if (!timed || char!=="一" || paths.length!==1)
             throw Error("inverse search expects a timed single-stroke 一");
@@ -230,7 +295,7 @@
     }
     function evaluate(lines, floor=0) {
         const {path,wobble,origin,bounds}=render({char,strokes:lines.map(sampled),layers,pathOnly:true,withBounds:timed && !quick});
-        const {parts,length,grid,bars,counts,persistent,points}=features(path);
+        const {parts,length,grid,bars,counts,persistent,points,active}=features(path);
         let loss=.8*Math.max(0,Math.abs(Math.log(length/target.length))-.11);
         for (let i=0;i<48;i+=3)
             loss+=.28*Math.abs(grid[i+2]-target.grid[i+2])+
@@ -263,7 +328,7 @@
             const positionLoss=Math.max(0,distance-.02)/.1;
             const sizeLoss=Math.max(0,Math.abs(quantized-1000)/1000-.05)/.26;
             const value=(1-loss-split)*(1-wobble)/(1+positionLoss**2)/(1+sizeLoss**2);
-            return {lines,parts,path,extra,value,offset,scale};
+            return {lines,parts,path,extra,value,offset,scale,active};
         }
         return {lines,parts,path,extra,value:(1-loss)*(1-wobble)-.055*extra};
     }
@@ -323,12 +388,42 @@
             if (next.value>best.value) best=next;
         }
     }
+    // Map a missing reference skeleton pixel and its nearest drawn neighbor
+    // back to paper coordinates, then pull a nearby control point toward it.
+    function guidedMove(state, step) {
+        const {path,active,lines}=state;
+        if (!state.missing) {
+            const drawn=new Set(active);
+            state.missing=target.active.filter(p=>!drawn.has(p));
+        }
+        if (!state.missing.length) return null;
+        const p=state.missing[Math.floor(random()*state.missing.length)];
+        let nearest, dist=Infinity;
+        for (const q of active) {
+            const d=(q%128-p%128)**2+((q>>7)-(p>>7))**2;
+            if (d<dist) {dist=d;nearest=q;}
+        }
+        if (!nearest) return null;
+        const unit=Math.max(...path.bounds)/104;
+        const xy=[nearest%128,nearest>>7];
+        const at=xy.map((v,k)=>(path.origin[k]+path.bounds[k]/2+(v-63.5)*unit)*100/256);
+        let i=0,j=0,minimum=Infinity;
+        lines.forEach((line,k)=>line.forEach(([x,y],m)=>{
+            const d=(x-at[0])**2+(y-at[1])**2+random()*32;
+            if (d<minimum) {minimum=d;i=k;j=m;}
+        }));
+        const factor=[.12,.3,.6,1,.04,.2][step%6]*unit*100/256/Math.sqrt(dist);
+        const move=[p%128,p>>7].map((v,k)=>(v-xy[k])*factor);
+        const trial=lines.slice(), line=trial[i]=lines[i].slice();
+        line[j]=line[j].map((v,k)=>round(v+move[k]));
+        return trial;
+    }
     for (let step=0;step<rounds;step++) {
-        let trial;
-        if (!fine && step<4) {
+        let trial=guided && step%4!==3 ? guidedMove(best,step) : null;
+        if (!trial && !fine && step<4) {
             const scale=[1.025,1.05,.975,1.015][step];
             trial=base.map(line=>line.map(p=>p.map(v=>round(50+(v-50)*scale))));
-        } else {
+        } else if (!trial) {
             trial=best.lines.slice();
             const i=focus.length && step%3
                 ? focus[Math.floor(random()*focus.length)]
