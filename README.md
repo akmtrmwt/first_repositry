@@ -65,3 +65,13 @@ python experiment.py --combined
 # 最高点を得た設定をローカル練習用紙で確認
 python draw.py 木 --scale 0.97 --sweep 4 --speed 70 --spacing 4 --show
 ```
+
+## 採点ロジックの調査
+
+[お手本のフォント、面と骨格の評価、初見での検証方針](docs/scoring.md) を参照してください。
+`python verify_reference.py` は個人戦の見本とフォント描画を比較し、採点は行いません。
+
+[木の追加実験](docs/ki-profiles.csv) は固定座標による過去の測定です。
+`python draw.py 木 --profile balanced --speed 160 --spacing 4` でローカル描画できます。
+`python compare.py reference.png sample.png` は白地または透明背景に黒で描いた「木」の
+画像2枚から23断面の中心差を出力します。各画像は長辺70%に正規化し、正値は縦画では右、それ以外では下へのずれを用紙幅の百分率で示します。
