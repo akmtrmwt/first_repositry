@@ -77,7 +77,7 @@ class DrawingTest(unittest.TestCase):
     def test_other_profiles(self):
         from draw import GLYPHS
         from optimize_ki import samples
-        for char in "一十三日大":
+        for char in "一十三日大田林時":
             with self.subTest(char=char):
                 strokes = trajectory(char, 1, 0, 0, profile="optimized")
                 self.assertEqual(list(map(len, strokes)), list(map(len, GLYPHS[char])))

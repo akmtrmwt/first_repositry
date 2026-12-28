@@ -15,6 +15,18 @@ SITE = "https://mana11.app/bimoji/"
 LOCAL = Path(__file__).with_name("practice.html")
 # 用紙を 100 x 100 としたときの各画の折れ点
 GLYPHS = {
+    "田": [[(17, 23), (19, 80)], [(18, 25), (83, 22), (80, 74)],
+          [(50, 25), (50, 73)], [(19, 49), (81, 47)], [(19, 74), (82, 72)]],
+    "林": [[(19, 39), (43, 37)], [(33, 18), (33, 80)],
+          [(32, 39), (28, 49), (22, 60), (15, 69)], [(36, 46), (43, 55)],
+          [(47, 37), (77, 35)], [(61, 16), (61, 82)],
+          [(60, 38), (55, 50), (48, 62), (41, 71)],
+          [(62, 38), (68, 49), (76, 60), (83, 68)]],
+    "時": [[(18, 26), (19, 68)], [(19, 27), (33, 26), (32, 63)],
+          [(19, 44), (32, 43)], [(19, 63), (34, 62)],
+          [(44, 30), (75, 29)], [(59, 16), (59, 41)], [(38, 43), (82, 40)],
+          [(40, 55), (81, 53)], [(66, 47), (67, 49), (67, 81), (55, 77)],
+          [(49, 61), (56, 69)]],
     "木": [[(21, 39), (48, 37.7), (76, 36)],
           [(48, 16), (48.5, 20), (48.5, 84)],
           [(47, 39), (43, 46), (38, 52.5), (32, 59), (25, 65), (15, 72.5)],
@@ -98,8 +110,13 @@ PROFILES = {
 def trajectory(char, scale, dx, dy, sweep=0, profile="base"):
     glyph = GLYPHS[char]
     if profile == "optimized" and char != "木":
-        profiles = LOCAL.parent / "profiles/others.json"
-        glyph = json.loads(profiles.read_text(encoding="utf8"))[char]
+        for filename in ("others.json", "complex.json"):
+            profiles = json.loads((LOCAL.parent / "profiles" / filename).read_text(encoding="utf8"))
+            if char in profiles:
+                glyph = profiles[char]
+                break
+        else:
+            raise ValueError(f"{char} の最適化済み経路がありません")
     elif profile != "base":
         if char != "木" or sweep or profile not in PROFILES:
             raise ValueError("この文字・払い補正の組み合わせには未対応です")
