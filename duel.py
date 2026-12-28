@@ -1,14 +1,14 @@
-"""Play one five-character match through the visible national duel UI."""
+"""全国対戦用の専用ブラウザと戦績管理"""
 import argparse
-import json
 import re
 import shutil
 import time
-from pathlib import Path
+from datetime import datetime
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 from draw import SITE, draw
+from duel_history import data_dir, history, new_match, save
 from site_catalog import load
 
 DUEL = SITE + "#duel"
@@ -35,6 +35,8 @@ def play(page, rows, report, timeout=180):
         if page.locator(".brush-verdict").is_visible():
             report["result"] = page.locator(".brush-verdict h2").inner_text()
             report["total"] = page.locator(".brush-final-score").inner_text()
+            ratings = page.locator(".brush-final-score + strong").all_text_contents()
+            report["rating"] = " ".join(ratings)
             report["scores"] = page.locator(".brush-gallery button").evaluate_all(
                 "els=>els.map(e=>e.getAttribute('aria-label'))")
             return True
@@ -75,60 +77,100 @@ def play(page, rows, report, timeout=180):
     return False
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rated-once", action="store_true", required=True,
-                        help="月間レート戦に1回参加。TOP100入賞歴は匿名でも無期限公開・取消不可")
-    parser.add_argument("--name", help="初戦終了後に保存する月間ランキング名")
-    parser.add_argument("--show", action="store_true")
-    args = parser.parse_args()
-    if args.name and len(args.name.encode("utf-16-le")) > 20:
-        parser.error("ランキング名は10文字以内")
-    rows = load()
-    folder = Path("runs")/time.strftime("duel-%Y%m%d-%H%M%S")
-    folder.mkdir(parents=True)
-    report = {"rounds": []}
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=shutil.which("chromium"), headless=not args.show)
-        page = browser.new_page(viewport={"width": 900, "height": 960}, locale="ja-JP")
-        page.set_default_timeout(8000)
-        page.on("websocket", lambda ws: ws.on("socketerror", lambda err: print("socket", err, flush=True)))
+def open_profile(pw, root, show):
+    profile = root/"chromium"
+    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return pw.chromium.launch_persistent_context(
+        user_data_dir=str(profile.resolve()), executable_path=shutil.which("chromium"),
+        headless=not show, viewport={"width": 900, "height": 960}, locale="ja-JP")
+
+
+def lobby(page):
+    page.goto("about:blank")
+    page.goto(SITE, wait_until="domcontentloaded", timeout=30000)
+    page.get_by_text("全国対戦", exact=True).first.click()
+    page.wait_for_url(DUEL)
+    page.get_by_text("月間レート戦に参加", exact=True).first.wait_for()
+    page.get_by_text("自分のレートを確認中…").first.wait_for(state="hidden", timeout=15000)
+    page.get_by_role("button", name=FIND, exact=True).wait_for()
+
+
+def set_name(page, name):
+    field = page.get_by_label("月間ランキング名", exact=True)
+    field.wait_for()
+    if field.input_value() == name:
+        return
+    field.fill(name)
+    if field.input_value() != name:
+        raise ValueError("ランキング名が一致しません")
+    page.get_by_role("button", name="月間ランキング名を保存", exact=True).click()
+    page.get_by_text("名前を保存しました。", exact=True).wait_for(timeout=15000)
+
+
+def session(page, rows, root, *, series=False, show=False, name=None):
+    page.set_default_timeout(8000)
+    lobby(page)
+    if show:
+        page.bring_to_front()
+        input("全国対戦画面を確認し、端末で Enter を押すと1試合開始します。中止は Ctrl+C ")
+    while True:
+        if page.url != DUEL:
+            raise SystemExit("全国対戦画面から移動したため停止しました")
+        folder = new_match(root)
+        report = dict(start=datetime.now().astimezone().isoformat(), rounds=[])
         try:
-            page.goto(SITE, wait_until="domcontentloaded", timeout=30000)
-            page.get_by_text("全国対戦", exact=True).first.click()
-            page.wait_for_url(DUEL)
-            page.get_by_text("月間レート戦に参加", exact=True).first.wait_for()
-            page.get_by_text("自分のレートを確認中…").first.wait_for(state="hidden", timeout=15000)
-            if args.show:
-                page.bring_to_front()
-                input("ブラウザで全国対戦の画面を確認し、この端末で Enter を押すと1試合開始します。中止は Ctrl+C ")
-                if page.url != DUEL:
-                    raise SystemExit("全国対戦画面から移動したため停止しました")
-            print("全国対戦を1回申し込みます", flush=True)
             page.get_by_role("button", name=FIND, exact=True).click()
             page.wait_for_timeout(500)
-            print(page.locator("body").inner_text()[:250], flush=True)
             if not play(page, rows, report):
-                raise SystemExit("試合結果を確認できませんでした")
+                raise SystemExit("試合結果を確認できませんでした。再申込は行いません")
+            print(report["result"], report["total"], report["rating"])
+            save(folder, report)
             page.locator(".brush-verdict").scroll_into_view_if_needed()
             page.screenshot(path=folder/"result.png")
-            if args.name:
-                field = page.get_by_label("月間ランキング名", exact=True)
-                field.fill(args.name)
-                if field.input_value() != args.name:
-                    raise ValueError("ランキング名が一致しません")
-                page.get_by_role("button", name="月間ランキング名を保存", exact=True).click()
-                page.get_by_text("名前を保存しました。", exact=True).wait_for(timeout=15000)
+            if name:
+                set_name(page, name)
                 report["name_saved"] = True
+                name = None
         finally:
-            print(report, flush=True)
-            (folder/"result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
-            if not page.is_closed():
-                page.screenshot(path=folder/"last.png")
-                if args.show and "result" in report:
-                    page.locator(".brush-verdict").scroll_into_view_if_needed()
-                    input("試合終了。端末で Enter を押すと閉じます ")
-            browser.close()
+            save(folder, report)
+            history(root)
+        if show:
+            page.locator(".brush-verdict").scroll_into_view_if_needed()
+        if not series:
+            if show:
+                input("試合終了。Enter で閉じます ")
+            return
+        if input("次のレート戦に参加しますか？ y で参加、Enter で終了 ").strip().lower() != "y":
+            return
+        lobby(page)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--rated-once", action="store_true", help="月間レート戦に1回参加")
+    modes.add_argument("--series", action="store_true", help="ブラウザを表示し毎試合後に再戦を選択")
+    modes.add_argument("--stats", action="store_true", help="戦績を表示しCSVを再出力")
+    parser.add_argument("--name", help="試合終了後に保存する月間ランキング名")
+    parser.add_argument("--show", action="store_true")
+    args = parser.parse_args()
+    root = data_dir()
+    print("対戦データ", root)
+    if args.stats:
+        history(root)
+        return
+    if args.name and len(args.name.encode("utf-16-le")) > 20:
+        parser.error("ランキング名は10文字以内")
+    print("TOP100入賞歴は匿名でも無期限公開・取消不可。試合中の退出は負けになります。")
+    show = args.show or args.series
+    rows = load()
+    with sync_playwright() as pw:
+        context = open_profile(pw, root, show)
+        try:
+            page = context.pages[0] if context.pages else context.new_page()
+            session(page, rows, root, series=args.series, show=show, name=args.name)
+        finally:
+            context.close()
 
 
 if __name__ == "__main__":

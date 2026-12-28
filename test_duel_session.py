@@ -1,0 +1,69 @@
+import csv
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from playwright.sync_api import sync_playwright
+
+from duel import SITE, open_profile, session
+from duel_history import summary
+
+
+LOBBY = """<!doctype html><meta charset="utf-8">
+<button onclick="location.hash='duel'">全国対戦</button>
+<div>月間レート戦に参加</div>
+<button onclick="finish()">対戦相手を探す</button>
+<script>
+function finish() {
+    const games = Number(localStorage.games || 0) + 1;
+    localStorage.games = games;
+    document.body.innerHTML = '<div class="brush-verdict"><h2>勝ち！</h2></div>'+
+        '<p class="brush-final-score">自分 410.00 対 相手 400.00</p>'+
+        '<strong>レート 1500 → 1512</strong>'+
+        '<input aria-label="月間ランキング名"><button>月間ランキング名を保存</button>';
+    document.querySelector('button').onclick = () => {
+        localStorage.nickname = document.querySelector('input').value;
+        document.body.insertAdjacentHTML('beforeend', '<div>名前を保存しました。</div>');
+    };
+}
+</script>"""
+
+
+def fake_site(context):
+    context.route("**/*", lambda route: route.fulfill(content_type="text/html", body=LOBBY))
+    return context.pages[0] if context.pages else context.new_page()
+
+
+class SessionTest(unittest.TestCase):
+    def test_restart(self):
+        with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
+            root = Path(temp)
+            ctx = open_profile(pw, root, False)
+            try:
+                page = fake_site(ctx)
+                with patch("builtins.input", side_effect=["", "y", ""]):
+                    session(page, {}, root, series=True, show=True, name="テスト")
+            finally:
+                ctx.close()
+            ctx = open_profile(pw, root, False)
+            try:
+                page = fake_site(ctx)
+                page.goto(SITE)
+                self.assertEqual(page.evaluate("localStorage.games"), "2")
+                self.assertEqual(page.evaluate("localStorage.nickname"), "テスト")
+            finally:
+                ctx.close()
+            with (root/"history.csv").open(encoding="utf-8-sig") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0]["after"], "1512")
+            self.assertEqual(rows[1]["mine"], "410.00")
+            self.assertEqual(len(list(root.glob("matches/*/result.png"))), 2)
+
+    def test_missing_result(self):
+        self.assertIsNone(summary({"rounds": []}))
+        self.assertIsNone(summary({"result": "対戦中止"}))
+        row = summary({"start": "test", "result": "引き分け", "rating": "レート変動なし"})
+        self.assertEqual(row["result"], "引き分け")
+        self.assertEqual(row["after"], "")
