@@ -1,5 +1,7 @@
 # 美文字のマウス描画実験
 
+[全国対戦の結果と、手元のブラウザで観戦する方法](docs/duel.md)
+
 [配布フォント全1,068字の対戦前練習](docs/site.md) に対応しました。1文字の描画は `python draw.py 学 --profile site --show`、フォント準備後の連続ローカル採点は `python site_practice.py "$BIMOJI_FONT" 学校議` で実行できます。
 
 [得点計算の流れ — 入力から最終得点までの図解と「木」の計算例](docs/score-flow.md)
