@@ -14,6 +14,7 @@ from scipy.ndimage import convolve1d
 from skeleton import geometry
 from verify_reference import RENDER
 from draw import GLYPHS
+from site_catalog import CHARS, HASH, TIMED_WIDTH
 
 
 def rounded(x):
@@ -112,19 +113,21 @@ def renderer(browser, font):
     js = Path(__file__).with_name("raster.js").read_text(encoding="utf8")
     raw = font.read_bytes()
     # The site's subset has no 鬱. Avoid silently measuring a system fallback.
-    subset = hashlib.sha256(raw).hexdigest() == "b1ff3f970ca9b82329a39329781c90baf7a57268c73331b3ba3fb564b6f9dce0"
+    subset = hashlib.sha256(raw).hexdigest() == HASH
     page.evaluate("""async data => {
         const face = new FontFace("Bimoji Klee","url(data:font/woff2;base64,"+data+")",
                                   {weight:"600"});
         document.fonts.add(await face.load());
     }""", base64.b64encode(raw).decode())
-    return page.evaluate_handle("""subset => {""" + RENDER + """
+    return page.evaluate_handle("""({subset, chars}) => {""" + RENDER + """
         const paint = (""" + js + """);
         return data => {
-            if (subset && data.char === '鬱') throw Error('鬱 requires the full Klee One SemiBold font');
+            if (subset && (!data.char || data.char.length !== 1 || !chars.includes(data.char)))
+                throw Error(data.char + ' requires a different font');
+            if (data.mode === 'timed' && !subset) throw Error('timed requires the site font');
             return paint(data);
         };
-    }""", subset)
+    }""", dict(subset=subset, chars=CHARS))
 
 
 def base_width(char):
@@ -155,14 +158,17 @@ def mouse_widths(stroke, base=.033):
 
 
 def replay(handle, received, rebuild=False, *, details=False):
-    if received.get("legacy") or received.get("mode") != "full":
-        raise ValueError("現行の個人戦の記録のみ対応")
+    timed = received.get("mode") == "timed"
+    if received.get("legacy") or received.get("mode") not in ("full", "timed"):
+        raise ValueError("現行の full と timed のみ対応")
+    if timed and (len(received["char"]) != 1 or received["char"] not in CHARS):
+        raise ValueError("配布フォントの対象外です")
     if not any(received["strokes"]):
         return dict.fromkeys(("score", "recall", "precision", "ink", "size", "offset"), 0)
     if rebuild:
-        if received["char"] not in GLYPHS:
+        if not timed and received["char"] not in GLYPHS:
             raise ValueError("この文字のマウス線幅は未対応です")
-        width = base_width(received["char"])
+        width = TIMED_WIDTH if timed else base_width(received["char"])
         received = dict(received, strokes=[mouse_widths(s, width) for s in received["strokes"]])
     return score(handle.evaluate("(render, input) => render(input)", received), details=details)
 

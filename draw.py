@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
+from site_catalog import lookup
+
 SITE = "https://mana11.app/bimoji/"
 LOCAL = Path(__file__).with_name("practice.html")
 DENSE = json.loads((LOCAL.parent / "profiles/dense-base.json").read_text(encoding="utf8"))
@@ -113,8 +115,12 @@ TA_PROFILES = json.loads((LOCAL.parent / "profiles/ta.json").read_text(encoding=
 
 
 def trajectory(char, scale, dx, dy, sweep=0, profile="base"):
-    glyph = GLYPHS[char]
-    if profile == "ta":
+    glyph = GLYPHS.get(char)
+    if profile == "site":
+        glyph = lookup(char)["paths"]
+    elif glyph is None:
+        raise ValueError("この字は --profile site で描画してください")
+    elif profile == "ta":
         if char != "田":
             raise ValueError("ta は田専用です")
         glyph = TA_PROFILES["double"]["paths"]
@@ -207,15 +213,24 @@ def record(args, paper):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("char", choices=GLYPHS, nargs="?", default="日")
+    parser.add_argument("char", nargs="?", default="日", help="漢字1文字")
     for name, default in dict(scale=1, dx=0, dy=0, spacing=None, speed=None, sweep=0).items():
         parser.add_argument("--" + name, type=float, default=default)
-    parser.add_argument("--profile", choices=["base", "ta", *PROFILES], default="base")
+    parser.add_argument("--profile", choices=["base", "site", "ta", *PROFILES], default="base")
     parser.add_argument("--practice", action="store_true", help="サイトを開き、手動で採点欄を指定")
     parser.add_argument("--show", action="store_true")
     args = parser.parse_args()
+    if args.profile == "site":
+        try:
+            plan = lookup(args.char)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if args.speed is None:
+            args.speed = plan["speed"]
+    elif args.char not in GLYPHS:
+        parser.error("この字は --profile site で描画してください")
     if args.spacing is None:
-        args.spacing = 7 if args.profile in ("optimized", "ta") else 4
+        args.spacing = 7 if args.profile in ("optimized", "ta", "site") else 4
     if args.speed is None:
         args.speed = 0
         if args.profile == "optimized":
@@ -242,7 +257,7 @@ def main():
             paper = page.locator("canvas").nth(int(index))
         else:
             paper = page.locator("canvas")
-        if args.profile in ("optimized", "ta") and not args.practice:
+        if args.profile in ("optimized", "ta", "site") and not args.practice:
             paper.evaluate("canvas => canvas.style.width = '344px'")
         draw(page, paper, strokes, args.spacing, args.speed, args.profile == "brush")
         if not args.practice:

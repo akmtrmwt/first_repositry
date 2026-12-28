@@ -12,7 +12,7 @@ from local_score import renderer, replay
 from optimize_ki import GAP, SIDE, SPEED
 
 
-def run(page, handle, paths, speed, save=None, char="木", details=False):
+def run(page, handle, paths, speed, save=None, char="木", details=False, mode="full"):
     page.get_by_role("button").click()
     paper = page.locator("canvas")
     page.evaluate("window.lines = []")
@@ -23,11 +23,29 @@ def run(page, handle, paths, speed, save=None, char="木", details=False):
     strokes = page.evaluate("window.lines")
     if len(strokes) != len(paths) or any(len(line) < 2 for line in strokes):
         raise RuntimeError("Incomplete drawing")
-    data = dict(mode="full", legacy=False, char=char, strokes=strokes)
+    data = dict(mode=mode, legacy=False, char=char, strokes=strokes)
     if save:
         save.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
     result = replay(handle, data, rebuild=True, details=details)
     return dict(speed=speed, seconds=round(seconds, 3), points=sum(map(len, strokes)), **result)
+
+
+def practice_page(browser):
+    page = browser.new_page(offline=True, viewport={"width": 950, "height": 1000})
+    page.set_content(LOCAL.read_text(encoding="utf8"))
+    page.locator("canvas").evaluate("""(paper, side) => {
+        paper.style.width = side+'px';
+        function record(e) {
+            const r = paper.getBoundingClientRect();
+            const x = (e.clientX-r.left)/r.width, y = (e.clientY-r.top)/r.height;
+            const line = window.lines.at(-1), last = line.at(-1);
+            if (!last || Math.hypot(last.x-x,last.y-y) >= .0025)
+                line.push({x,y,t:performance.now()});
+        }
+        paper.addEventListener('pointerdown', e => {window.lines.push([]);record(e)});
+        paper.addEventListener('pointermove', e => {if (e.buttons & 1) record(e)});
+    }""", SIDE)
+    return page
 
 
 def main():
@@ -52,20 +70,7 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
         handle = renderer(browser, args.font)
-        page = browser.new_page(offline=True, viewport={"width": 950, "height": 1000})
-        page.set_content(LOCAL.read_text(encoding="utf8"))
-        page.locator("canvas").evaluate("""(paper, side) => {
-            paper.style.width = side+'px';
-            function record(e) {
-                const r = paper.getBoundingClientRect();
-                const x = (e.clientX-r.left)/r.width, y = (e.clientY-r.top)/r.height;
-                const line = window.lines.at(-1), last = line.at(-1);
-                if (!last || Math.hypot(last.x-x,last.y-y) >= .0025)
-                    line.push({x,y,t:performance.now()});
-            }
-            paper.addEventListener('pointerdown', e => {window.lines.push([]);record(e)});
-            paper.addEventListener('pointermove', e => {if (e.buttons & 1) record(e)});
-        }""", SIDE)
+        page = practice_page(browser)
         if args.ta:
             for name, stage in paths.items():
                 save = args.save / f"ta-{Path(name).name}.json" if args.save else None

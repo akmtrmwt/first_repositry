@@ -1,0 +1,57 @@
+"""Pinned font and lookup of precomputed paths for local timed practice."""
+import hashlib
+import json
+import math
+from functools import lru_cache
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+CHARS = (ROOT/"profiles/site-chars.txt").read_text(encoding="utf8").strip()
+HASH = "b1ff3f970ca9b82329a39329781c90baf7a57268c73331b3ba3fb564b6f9dce0"
+CATALOG = ROOT/"profiles/site.jsonl"
+TIMED_WIDTH = .029
+
+
+def check_font(font):
+    if hashlib.sha256(font.read_bytes()).hexdigest() != HASH:
+        raise ValueError("対象の配布フォント model-B2ELnnlW.woff2 と一致しません")
+
+
+def validate(row):
+    paths = row["paths"]
+    if len(row["char"]) != 1 or row["char"] not in CHARS:
+        raise ValueError("配布フォントにない文字です")
+    if not paths or row["lines"] != len(paths) or not 0 < row["seconds"] < 10:
+        raise ValueError("経路数または所要時間が不正です")
+    if not 0 < row["speed"] <= 1000 or not 0 <= row["score"] <= 99.95:
+        raise ValueError("描画速度または点数が不正です")
+    for line in paths:
+        if len(line) < 2 or not all(0 < x < 100 and 0 < y < 100 for x, y in line):
+            raise ValueError("描画範囲または点数が不正です")
+        if max(math.dist(line[0], p) for p in line) < .25:
+            raise ValueError("短すぎる経路です")
+
+
+def load(path=CATALOG):
+    rows = {}
+    with path.open(encoding="utf8") as f:
+        for line in f:
+            row = json.loads(line)
+            validate(row)
+            if row["char"] in rows:
+                raise ValueError("文字が重複しています")
+            rows[row["char"]] = row
+    if set(rows) != set(CHARS):
+        raise ValueError("配布フォントの一部の文字が欠けています")
+    return rows
+
+
+def lookup(char):
+    if len(char) != 1 or char not in CHARS:
+        raise ValueError("配布フォントにない文字です")
+    return _catalog()[char]
+
+
+@lru_cache(maxsize=1)
+def _catalog():
+    return load()
