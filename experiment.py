@@ -39,16 +39,17 @@ def metrics(text):
 
 
 def trial(page, folder, name, settings):
-    speed, spacing, scale, sweep = settings
+    speed, spacing, scale, sweep, *profiles = settings
+    profile = profiles[0] if profiles else "base"
     if page.evaluate("navigator.onLine"):
         raise RuntimeError("オフライン試験専用です")
     paper = page.locator("canvas:visible")
     paper.wait_for()
     if not re.search(r'「木」\s*き\s*★+\s*現在\s*0画', page.locator("body").inner_text()):
         raise RuntimeError("お題または初期状態が異なります")
-    strokes = trajectory("木", scale, 0, 0, sweep)
+    strokes = trajectory("木", scale, 0, 0, sweep, profile)
     start = time.monotonic()
-    draw(page, paper, strokes, spacing, speed)
+    draw(page, paper, strokes, spacing, speed, profile == "brush")
     elapsed = round(time.monotonic() - start, 2)
     page.get_by_text(re.compile(r"現在\s*4画")).first.wait_for()
     paper.screenshot(path=folder / f"{name}.png")
@@ -59,7 +60,7 @@ def trial(page, folder, name, settings):
     page.wait_for_timeout(1800)
     values = metrics(page.locator("body").inner_text())
     page.screenshot(path=folder / f"{name}-result.png")
-    return dict(case=name, speed=speed, spacing=spacing, scale=scale,
+    return dict(case=name, profile=profile, speed=speed, spacing=spacing, scale=scale,
                 sweep=sweep, seconds=elapsed, **values)
 
 
@@ -70,10 +71,46 @@ COMBINED = {
 }
 
 
+ALIGNED = {
+    "aligned": (90, 4, 1, 0, "aligned"),
+    "aligned_slow": (55, 4, 1, 0, "aligned"),
+    "aligned_fast": (160, 4, 1, 0, "aligned"),
+}
+
+
+PRECISE = {
+    "precise": (90, 4, 1, 0, "precise"),
+    "precise_slow": (55, 4, 1, 0, "precise"),
+    "precise_fine": (90, 2, 1, 0, "precise"),
+}
+
+
+BRUSH = {
+    "brush": (160, 4, 1, 0, "brush"),
+    "brush_medium": (90, 4, 1, 0, "brush"),
+    "brush_fast": (180, 6, 1, 0, "brush"),
+}
+
+
+BALANCED = {
+    "balanced": (160, 4, 1, 0, "balanced"),
+    "balanced_repeat": (160, 4, 1, 0, "balanced"),
+    "aligned_repeat": (160, 4, 1, 0, "aligned"),
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--combined", action="store_true", help="縮小と払いを組み合わせて比較")
-    cases = COMBINED if parser.parse_args().combined else CASES
+    group = parser.add_mutually_exclusive_group()
+    for option, cases, description in [
+        ("--combined", COMBINED, "縮小と払いを組み合わせて比較"),
+        ("--aligned", ALIGNED, "中心線と縦画の補正を比較"),
+        ("--precise", PRECISE, "断面のずれを補正して比較"),
+        ("--balanced", BALANCED, "右払いの終筆を太くして再測定"),
+        ("--brush", BRUSH, "左払いの速度調整"),
+    ]:
+        group.add_argument(option, dest="cases", action="store_const", const=cases, help=description)
+    cases = parser.parse_args().cases or CASES
     folder = Path("runs") / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     folder.mkdir(parents=True)
     print(folder, flush=True)

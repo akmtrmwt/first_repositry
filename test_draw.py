@@ -63,3 +63,24 @@ class DrawingTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "お題"):
                 trial(page, None, "base", CASES["base"])
             browser.close()
+
+    def test_profiles(self):
+        from draw import PROFILES
+        for name in PROFILES:
+            strokes = trajectory("木", 1, 0, 0, profile=name)
+            self.assertEqual(len(strokes), 4)
+            self.assertTrue(all(0 < v < 1 for s in strokes for p in s for v in p))
+            with self.assertRaises(ValueError):
+                trajectory("日", 1, 0, 0, profile=name)
+
+    def test_sections(self):
+        import numpy as np
+        from compare import differences
+        x, y = np.meshgrid(np.arange(100), np.arange(100))
+        ink = ((y == 37) | (y == 48) | (x == 49))
+        ref = (x[ink], y[ink])
+        shifted = (ref[0], ref[1] + 1)
+        rows = list(differences(ref, shifted))
+        self.assertEqual(len(rows), 23)
+        for stroke, _, delta in rows:
+            self.assertEqual(delta, 0 if stroke == "縦" else 1)

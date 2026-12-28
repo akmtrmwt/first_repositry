@@ -26,13 +26,71 @@ GLYPHS = {
 }
 
 
-def trajectory(char, scale, dx, dy, sweep=0):
+# お手本の横断面から測った中心線。縦画を折り返す設定では左右に振り分ける。
+MEASURED = [
+    [(22.6, 38.7), (26, 39.25), (46, 38.2), (72, 36.7), (75.7, 37)],
+    [(47.2, 17.9), (48.5, 19.8), (48.5, 82.8)],
+    [(47.4, 38.7), (44, 44.5), (39, 51.4), (33, 58.7), (27, 64.8),
+     (21, 70.2), (16.9, 73.1)],
+    [(49.6, 39.5), (54.7, 46.5), (61, 53.4), (67, 59), (73.5, 64.5),
+     (79.8, 68.8), (82.2, 69.6)],
+]
+
+
+ALIGNED = [
+    [(22.8, 38.1), (26, 38.5), (46, 37.4), (72, 35.9), (76, 36.3)],
+    [(47.1, 17.1), (48, 19), (48, 82.3), (49, 83.1), (49, 19)],
+    [(47.6, 38.3), (44, 44.1), (39, 51.1), (33, 58.2), (27, 64.2),
+     (21, 69.7), (16.9, 72.7)],
+    [(49.5, 38.5), (55, 45.9), (61, 52.6), (67, 58.1), (74, 63.9),
+     (80, 68.1), (83, 69.4)],
+]
+
+PROFILES = {
+    "measured": MEASURED,
+    "wide": [
+        MEASURED[0],
+        [(47.2, 17.9), (48.1, 19.8), (48.1, 82.4), (48.9, 83), (48.9, 19.7)],
+        *MEASURED[2:],
+    ],
+    "aligned": ALIGNED,
+    "balanced": [
+        [(22.5, 38.1), (26, 38.6), (46, 37.5), (73.3, 35.9), (76, 36.4)],
+        [(46.9, 17), (48.05, 19.4), (48.05, 82.4), (49.1, 83), (49.1, 19)],
+        [(47.5, 38.2), (44, 44.1), (39, 51.2), (33, 58.2), (27, 64.1),
+         (21, 69.4), (16.9, 72.6)],
+        [(49.4, 38.6), (55, 45.9), (61, 52.6), (67, 58.3), (74, 64.1),
+         (80.2, 68.5), (83, 69.3), (80.5, 69.1), (75, 64.9)],
+    ],
+    "brush": [
+        *ALIGNED[:2],
+        [(47.6, 38.3), (44, 44.2), (39, 51.2), (33, 58.2),
+         (27, 64.2), (21, 69.7), (16.5, 72.8)],
+        ALIGNED[3],
+    ],
+    "precise": [
+        [(22.8, 38.3), (26, 38.8), (46, 37.6), (72, 36.1), (76, 36.3)],
+        [(47.4, 17.1), (48.3, 19), (48.3, 82.3), (49.3, 83.1), (49.3, 19)],
+        [(47.6, 38.3), (44, 44.3), (39, 51.4), (33, 58.4), (27, 64.2),
+         (21, 69.7), (16.9, 72.7)],
+        [(49.5, 38.5), (55, 45.9), (61, 52.6), (67, 58.1), (74, 63.9),
+         (80, 68.1), (83, 69.4)],
+    ],
+}
+
+
+def trajectory(char, scale, dx, dy, sweep=0, profile="base"):
+    glyph = GLYPHS[char]
+    if profile != "base":
+        if char != "木" or sweep or profile not in PROFILES:
+            raise ValueError("補正済みの軌跡は木のみ対応し、払いの追加補正はできません")
+        glyph = PROFILES[profile]
     if not math.isfinite(scale) or scale <= 0:
         raise ValueError("倍率には正の有限値を指定してください")
     strokes = []
     if sweep and char != "木":
         raise ValueError("払いの補正は木のみ対応")
-    for i, stroke in enumerate(GLYPHS[char]):
+    for i, stroke in enumerate(glyph):
         points = []
         for x, y in stroke:
             if i == 3 and char == "木":
@@ -46,7 +104,7 @@ def trajectory(char, scale, dx, dy, sweep=0):
     return strokes
 
 
-def draw(page, paper, strokes, spacing, speed=0):
+def draw(page, paper, strokes, spacing, speed=0, taper=False):
     if speed < 0 or not math.isfinite(speed):
         raise ValueError("速度は0以上の有限値を指定してください")
     paper.scroll_into_view_if_needed(timeout=5000)
@@ -54,16 +112,19 @@ def draw(page, paper, strokes, spacing, speed=0):
     if not box or not math.isfinite(spacing) or spacing < 0.5:
         raise ValueError("描画欄または補間間隔を確認してください")
     mouse = page.mouse
-    for stroke in strokes:
+    for index, stroke in enumerate(strokes):
         start, *rest = [(box["x"] + u * box["width"], box["y"] + v * box["height"])
                         for u, v in stroke]
         mouse.move(*start)
         mouse.down()
         try:
             deadline = time.monotonic()
-            for end in rest:
-                steps = max(1, math.ceil(math.dist(start, end) / spacing))
-                if speed:
+            for segment, end in enumerate(rest):
+                # 左払いの最後だけ速く動かし、筆先を細くする。
+                flick = taper and index == 2 and segment >= len(rest) - 2
+                gap = 12 if flick else spacing
+                steps = max(1, math.ceil(math.dist(start, end) / gap))
+                if speed and not flick:
                     interval = math.dist(start, end) / steps / speed
                     for j in range(1, steps + 1):
                         deadline += interval
@@ -80,6 +141,8 @@ def record(args, paper):
     folder = Path("runs")
     folder.mkdir(exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    if args.profile != "base":
+        stamp += "-" + args.profile
     paper.screenshot(path=folder / f"{stamp}.png")
     score = ""
     if args.practice:
@@ -100,10 +163,11 @@ def main():
     parser.add_argument("char", choices=GLYPHS, nargs="?", default="日")
     for name, default in dict(scale=1, dx=0, dy=0, spacing=4, speed=0, sweep=0).items():
         parser.add_argument("--" + name, type=float, default=default)
+    parser.add_argument("--profile", choices=["base", *PROFILES], default="base")
     parser.add_argument("--practice", action="store_true", help="サイトを開き、手動で採点欄を指定")
     parser.add_argument("--show", action="store_true")
     args = parser.parse_args()
-    strokes = trajectory(args.char, args.scale, args.dx, args.dy, args.sweep)
+    strokes = trajectory(args.char, args.scale, args.dx, args.dy, args.sweep, args.profile)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"),
                                      headless=not (args.show or args.practice))
@@ -123,7 +187,7 @@ def main():
             paper = page.locator("canvas").nth(int(index))
         else:
             paper = page.locator("canvas")
-        draw(page, paper, strokes, args.spacing, args.speed)
+        draw(page, paper, strokes, args.spacing, args.speed, args.profile == "brush")
         if not args.practice:
             page.get_by_text(str(len(strokes)), exact=True).wait_for(timeout=3000)
         record(args, paper)
