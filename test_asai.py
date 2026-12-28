@@ -13,6 +13,9 @@ class AsaiTests(unittest.TestCase):
         result = metrics(fixture["images"])
         self.assertEqual(result["score"], 96.61)
         self.assertEqual(result["report"]["split_loss"], 0)
+        ceiling = result["report"]["perfect_geometry"]
+        self.assertGreaterEqual(ceiling, result["score"])
+        self.assertLessEqual(ceiling, 99.95)
 
     def test_retime_keeps_coordinates_and_does_not_guess_missing_points(self):
         recorded = [[dict(x=.25, y=.33, t=56)]]

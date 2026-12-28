@@ -105,6 +105,11 @@ def score(images, *, details=False, report=None):
                 size=rounded(100*scale), offset=rounded(100*math.hypot(*offset)))
     if report is not None:
         centered = placement(cents, (0, 0), scale)/100
+        # Diagnostic upper bound with the current ink, wobble and placement.
+        # Replace only the geometry factor with 1. This never selects a route.
+        ideal_raw = math.floor((1-images["wobble"])*penalty*min(1, ratio/.3)*10000)
+        ideal_cap = ink_cap(a, b, fine, ink, coverage, 1)
+        report["perfect_geometry"] = placement(min(9995, ideal_raw, ideal_cap), offset, scale)/100
         report.update(wobble_loss=100*shape*images["wobble"],
                       ink_and_rounding_loss=100*shape*(1-images["wobble"])-cents/100,
                       size_loss=cents/100-centered, offset_loss=centered-result["score"])
