@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>美文字の練習帳</title>
+<style>
+body { background:#f6f3eb; color:#263e40; text-align:center; font:16px system-ui }
+main { width:min(84vw,62vh,500px); margin:6vh auto }
+header {display:flex; align-items:center; justify-content:space-between}
+h1 {font: bold 25px serif; letter-spacing:.14em}
+canvas {display:block; width:100%; background:linear-gradient(#d7deda,#d7deda) center/1px 100% no-repeat,
+ linear-gradient(#d7deda,#d7deda) center/100% 1px no-repeat, #fffef9;
+ box-shadow:0 8px 32px #233d3512; outline:1px solid #cccabc; touch-action:none; cursor:crosshair}
+button {border:0; border-radius:5px; padding:8px 18px; background:#24645c; color:white; cursor:pointer}
+p {color:#657772}
+</style>
+<main>
+<header><h1>美文字の練習帳</h1><button>書き直す</button></header>
+<canvas width="900" height="900" aria-label="練習用紙"></canvas>
+<p>ローカル練習用　／　<output>0</output> 画</p>
+</main>
+<script>
+const paper = document.querySelector('canvas'), ctx = paper.getContext('2d')
+const count = document.querySelector('output')
+ctx.lineWidth = 32
+ctx.lineCap = ctx.lineJoin = 'round'
+ctx.strokeStyle = '#1c3034'
+function point(e) {
+  const r = paper.getBoundingClientRect()
+  return [(e.clientX-r.left)*paper.width/r.width, (e.clientY-r.top)*paper.height/r.height]
+}
+paper.onpointerdown = e => {
+  if (e.button !== 0) return
+  paper.setPointerCapture(e.pointerId)
+  ctx.beginPath()
+  ctx.moveTo(...point(e))
+  count.value = Number(count.value)+1
+}
+paper.onpointermove = e => {
+  if (!paper.hasPointerCapture(e.pointerId)) return
+  ctx.lineTo(...point(e))
+  ctx.stroke()
+}
+document.querySelector('button').onclick = () => {
+  ctx.clearRect(0,0,paper.width,paper.height)
+  count.value = 0
+}
+</script>
+</html>
