@@ -1,10 +1,26 @@
 import shutil
 import unittest
 from playwright.sync_api import sync_playwright
+from audit_duel import match_summary
 from duel import play, current
 
 
 class DuelTest(unittest.TestCase):
+    def test_summary_excludes_incomplete_and_reports_cancelling_errors(self):
+        report = dict(rounds=[
+            dict(index=1, char="浅", predicted=96.61, status="clicked"),
+            dict(index=2, char="西", predicted=97.74, status="clicked"),
+            dict(index=3, char="肥", predicted=97.90, status="auto")],
+            scores=["1字目「浅」 自分 96.59点", "2字目「西」 自分 97.76点",
+                    "3字目「肥」 自分 0.00点"])
+        summary = match_summary(report)
+        self.assertIn("浅 96.61 96.59 -0.02", summary)
+        self.assertIn("西 97.74 97.76 +0.02", summary)
+        self.assertNotIn("肥", summary)
+        self.assertIn("194.35 194.35 +0.00", summary)
+        self.assertIn("0/2字、最大絶対誤差 0.02点", summary)
+        self.assertIn("除外", summary)
+
     def test_five(self):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"))

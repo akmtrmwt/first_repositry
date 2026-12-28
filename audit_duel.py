@@ -32,6 +32,25 @@ def compare(report, baseline, current=None):
         yield index, char, predicted, Decimal(actual), Decimal(actual)-predicted
 
 
+def match_summary(report):
+    """Use recorded predictions only. Never substitute a newer catalog here."""
+    pairs = list(compare(report, {}))
+    if not pairs:
+        return "照合可能な確定済みの文字がありません"
+    lines = ["字順 文字 予測 実得点 差（実得点−予測）"]
+    for index, char, predicted, actual, delta in pairs:
+        lines.append(f"{index} {char} {predicted:.2f} {actual:.2f} {delta:+.2f}")
+    predicted = sum(item[2] for item in pairs)
+    actual = sum(item[3] for item in pairs)
+    errors = [abs(item[4]) for item in pairs]
+    within = sum(value <= Decimal("0.01") for value in errors)
+    lines.append(f"照合した{len(pairs)}字の小計 {predicted:.2f} {actual:.2f} {actual-predicted:+.2f}")
+    lines.append(f"誤差0.01点以内 {within}/{len(pairs)}字、最大絶対誤差 {max(errors):.2f}点")
+    if len(pairs) != len(report["scores"]) or len(pairs) != len(report["rounds"]):
+        lines.append("照合できなかった文字は小計から除外しました")
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="*", type=Path, help="result.json（省略時は全履歴）")

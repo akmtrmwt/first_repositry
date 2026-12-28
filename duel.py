@@ -8,6 +8,7 @@ from datetime import datetime
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
+from audit_duel import match_summary
 from draw import SITE, draw
 from duel_history import data_dir, history, new_match, save
 from site_catalog import load, route_id
@@ -196,6 +197,8 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
                 raise SystemExit("試合結果を確認できませんでした。再申込は行いません")
             print(report["result"], report["total"], report["rating"])
             save(folder, report)
+            if report.get("scores"):
+                print(match_summary(report), flush=True)
             page.locator(".brush-verdict").scroll_into_view_if_needed()
             page.screenshot(path=folder/"result.png")
             if series and "中止" in report["result"]:
