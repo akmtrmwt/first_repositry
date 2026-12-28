@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, caps=false, diagonal=false, residual=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, caps=false, diagonal=false, residual=false, split=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -194,6 +194,36 @@
         if (timed && points.length>=3) points.at(-1).width*=.8;
         return points;
     }
+    // End and resume a stroke close to a skeleton mismatch. A gap shorter
+    // than the fixed brush diameter can still produce continuous ink.
+    function splitAt(lines,x,y,random) {
+        let best=Infinity, selected;
+        lines.forEach((line,i)=>{
+            for (let j=1;j<line.length;j++) {
+                const [a,b]=line[j-1], dx=line[j][0]-a, dy=line[j][1]-b;
+                const len=Math.hypot(dx,dy);
+                if (len<1.5) continue;
+                const u=Math.min(1,Math.max(0,((x-a)*dx+(y-b)*dy)/(len*len)));
+                const cx=a+u*dx, cy=b+u*dy;
+                const distance=(x-cx)**2+(y-cy)**2+random()*6;
+                if (distance<best) {
+                    best=distance;
+                    selected={i,j,cx,cy,ux:dx/len,uy:dy/len};
+                }
+            }
+        });
+        if (!selected || best>25) return false;
+        const {i,j,cx,cy,ux,uy}=selected;
+        const along=random()*2-1, across=random()*1.6-.8, gap=.15+random()*1.22;
+        const tip=t=>[cx+ux*t-uy*across,cy+uy*t+ux*across].map(z=>Math.round(z*100)/100);
+        const left=lines[i].slice(0,j), right=lines[i].slice(j);
+        left.push(tip(along-gap));
+        right.unshift(tip(along+gap));
+        if ([left,right].some(line=>line.some(p=>p.some(v=>v<=0 || v>=100)) ||
+            !line.some(([a,b])=>Math.hypot(a-line[0][0],b-line[0][1])>=.25))) return false;
+        lines.splice(i,1,left,right);
+        return true;
+    }
     // Keep the original lines immutable so unchanged raster layers remain cached.
     function patchAt(trial,x,y,random) {
         let i,j;
@@ -250,7 +280,7 @@
                     if ((path.pixels[k]>=115)!==(ref.pixels[k]>=115)) errors.push(k);
                 }
             }
-            return {lines,errors,count,value:value+weight*(errors.length-count)};
+            return {lines,errors,count,path:inverse.boundary?path:null,value:value+weight*(errors.length-count)};
         }
         if (box && !tips) {
             const raw=render({char,strokes:paths.map(samples),pathOnly:true}).path;
@@ -261,20 +291,59 @@
             // Allow for the round cap and antialiasing on the 256px canvas.
             for (let k=0;k<2;k++) for (const sign of [-1,1]) {
                 const all=paths.flat().sort((a,b)=>sign*(b[k]-a[k]));
-                const limit=center[k]+sign*(box[k]/2-4.18);
+                const limit=center[k]+sign*(box[k]/2-(inverse.margin??4.18));
                 for (const pt of all) if (sign*(pt[k]*2.56-limit)>0 || pt===all[0])
                     pt[k]=Math.round(limit*100/2.56)/100;
             }
         }
+        // Thin a private copy after toggling one or two edge pixels. Keep
+        // only changes that reduce the full skeleton difference. These are
+        // search hints: all scored masks still come from the browser.
+        function edgeHints(path,errors) {
+            const pixels=Uint8Array.from(path.pixels,v=>v>=115?255:0);
+            const delta=()=> {
+                let n=desired.size;
+                for (const p of features({pixels})) n+=desired.has(p)?-1:1;
+                return n;
+            };
+            const hints=[];
+            for (const q of errors.slice(0,12)) {
+                const edge=[];
+                for (let dy=-4;dy<=4;dy++) for (let dx=-4;dx<=4;dx++) {
+                    if (dx*dx+dy*dy>18) continue;
+                    const p=q+128*dy+dx;
+                    if ([1,-1,128,-128].some(d=>pixels[p]!==pixels[p+d])) edge.push(p);
+                }
+                const count=hints.length;
+                for (const p of edge) {
+                    pixels[p]^=255;
+                    if (delta()<errors.length) hints.push([p]);
+                    pixels[p]^=255;
+                }
+                if (count!==hints.length) continue;
+                for (const p of edge) for (const r of edge) {
+                    if (r<=p || r-p>386 || Math.abs(r%128-p%128)>3) continue;
+                    pixels[p]^=255;
+                    pixels[r]^=255;
+                    if (delta()<errors.length) hints.push([p,r]);
+                    pixels[p]^=255;
+                    pixels[r]^=255;
+                }
+            }
+            return hints;
+        }
         let seed=variant;
         const random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
         let best=loss(paths), current=best, attempts=0;
+        const hints=inverse.boundary ? edgeHints(best.path,best.errors) : [];
         while (attempts<rounds && best.value>.1) {
             if (attempts%(tips?80:160)===0) current=best;
             const trial=current.lines.slice();
             let i=Math.floor(random()*trial.length), j=Math.floor(random()*trial[i].length);
             if (current.errors.length && random()<(tips?1:.8)) {
-                const pixel=current.errors[Math.floor(random()*current.errors.length)];
+                const hint=hints.length && random()<.74 ? hints[Math.floor(random()*hints.length)] : null;
+                const pixel=hint ? hint[Math.floor(random()*hint.length)] :
+                    current.errors[Math.floor(random()*current.errors.length)];
                 const unit=center ? Math.max(...box)/(104*2.56) : .675;
                 const x=(center?.[0]??50)+(pixel%128-63.5)*unit;
                 const y=(center?.[1]??50)+((pixel>>7)-63.5)*unit;
@@ -282,7 +351,9 @@
                 // the nearest segment so the rest of the arm stays fixed.
                 if (inverse.patch && random()<.7) {
                     attempts++;
-                    if (!patchAt(trial,x,y,random)) continue;
+                    const remove=hint && current.path.pixels[pixel]>=115;
+                    const move=split && random()<(remove ? .86 : .48) ? splitAt : patchAt;
+                    if (!move(trial,x,y,random)) continue;
                     const next=loss(trial);
                     if (next.value<best.value) best=current=next;
                     else if (next.value<=current.value && random()<.055) current=next;
@@ -308,7 +379,7 @@
             if (next.value<current.value || (next.value===current.value && random()<.28)) current=next;
             if (next.value<best.value) best=next;
         }
-        return {paths:best.lines,attempts,errors:best.errors.slice(0,best.count)};
+        return {paths:best.lines,attempts,errors:best.errors.slice(0,best.count),hints};
     }
     if (inverse) {
         if (!timed || char!=="一" || paths.length!==1)
@@ -545,7 +616,8 @@
             const at=[pixel%128,pixel>>7].map((v,k)=>
                 (origin[k]+bounds[k]/2+(v-63.5)*Math.max(...bounds)/104)/2.56);
             trial=best.lines.slice();
-            if (!patchAt(trial,at[0],at[1],random)) continue;
+            const move=split ? splitAt : patchAt;
+            if (!move(trial,at[0],at[1],random)) continue;
         }
         else if (diagonal) trial=diagonalMove(best,step);
         else if (caps) trial=capMove(best.lines);

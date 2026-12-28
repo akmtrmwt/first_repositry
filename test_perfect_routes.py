@@ -1,0 +1,43 @@
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from perfect_routes import complexity, optimal_box, priority, select
+from site_catalog import WINDOWS_CATALOG, load
+
+
+class PerfectRouteTests(unittest.TestCase):
+    def test_goal_skips_existing_and_stops_generator(self):
+        row = {"score": 99.5, "char": "米", "paths": []}
+        self.assertIs(select(None, row, None, None), row)
+
+        def candidates():
+            yield [[[10, 10], [15, 15]]]
+            self.fail("searched after reaching 99.50")
+
+        with patch("perfect_routes.accept", return_value=row), patch(
+                "perfect_routes.mismatch", side_effect=[6, 4]):
+            result = select(None, dict(row, score=99.4), {"pixels": np.zeros(128**2)}, candidates())
+            self.assertIs(result, row)
+
+    def test_rejects_worse_match_even_at_goal(self):
+        row = {"score": 99.3, "char": "末", "paths": []}
+        with patch("perfect_routes.accept", return_value=dict(row, score=99.7)), patch(
+                "perfect_routes.mismatch", side_effect=[3, 4]):
+            result = select(None, row, {"pixels": np.zeros(128**2)}, [[[[10, 10], [15, 15]]]])
+            self.assertIs(result, row)
+
+    def test_order(self):
+        mask = np.eye(128, dtype=bool)
+        bar = np.zeros_like(mask)
+        bar[64, :] = True
+        self.assertLess(complexity(bar), complexity(mask))
+        self.assertEqual(priority({"米": (10, 700), "心": (200, 450), "上": (80, 220)}),
+                         ["米", "上", "心"])
+        self.assertEqual(optimal_box([168, 159]), [186, 176])
+
+    def test_catalog(self):
+        rows = load(WINDOWS_CATALOG)
+        for c in "未上工亡七干中":
+            self.assertEqual(rows[c]["score"], 99.95)
