@@ -1,0 +1,7 @@
+profile,speed,seconds,points,score,recall,precision,ink,size,offset
+fitted,225,5.908,201,95.95,97,96,99,98,0
+candidate,225,5.854,203,99.12,95,97,92,99,0
+fitted,180,7.181,201,96.36,98,96,101,99,0
+candidate,180,7.313,203,99.12,95,96,94,99,0
+fitted,280,5.757,201,95.95,97,97,98,98,0
+candidate,280,5.192,203,99.12,95,96,92,98,0

@@ -1,6 +1,7 @@
 """ブラウザ上の練習欄にマウスで一文字を書く。"""
 import argparse
 import csv
+import json
 import math
 import shutil
 import time
@@ -47,6 +48,7 @@ ALIGNED = [
 ]
 
 PROFILES = {
+    "optimized": json.loads((LOCAL.parent / "profiles/optimized.json").read_text(encoding="utf8")),
     "fitted": [
         [(22.53, 37.9), (24.98, 38.49), (38.01, 37.72), (65.02, 36.2), (73.62, 35.42),
          (75.53, 36.41), (70.0, 36.35), (43.0, 38.09), (26.0, 38.84), (23.58, 38.54)],
@@ -172,12 +174,16 @@ def record(args, paper):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("char", choices=GLYPHS, nargs="?", default="日")
-    for name, default in dict(scale=1, dx=0, dy=0, spacing=4, speed=0, sweep=0).items():
+    for name, default in dict(scale=1, dx=0, dy=0, spacing=None, speed=None, sweep=0).items():
         parser.add_argument("--" + name, type=float, default=default)
     parser.add_argument("--profile", choices=["base", *PROFILES], default="base")
     parser.add_argument("--practice", action="store_true", help="サイトを開き、手動で採点欄を指定")
     parser.add_argument("--show", action="store_true")
     args = parser.parse_args()
+    if args.spacing is None:
+        args.spacing = 7 if args.profile == "optimized" else 4
+    if args.speed is None:
+        args.speed = 225 if args.profile == "optimized" else 0
     strokes = trajectory(args.char, args.scale, args.dx, args.dy, args.sweep, args.profile)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"),
@@ -198,6 +204,8 @@ def main():
             paper = page.locator("canvas").nth(int(index))
         else:
             paper = page.locator("canvas")
+        if args.profile == "optimized" and not args.practice:
+            paper.evaluate("canvas => canvas.style.width = '344px'")
         draw(page, paper, strokes, args.spacing, args.speed, args.profile == "brush")
         if not args.practice:
             page.get_by_text(str(len(strokes)), exact=True).wait_for(timeout=3000)
