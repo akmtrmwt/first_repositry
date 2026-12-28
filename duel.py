@@ -5,6 +5,7 @@ import shutil
 import signal
 import time
 from datetime import datetime
+from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
@@ -254,6 +255,7 @@ def main():
     parser.add_argument("--matches", type=int, help="--series の試合数上限（省略時は無制限）")
     parser.add_argument("--name", help="試合終了後に保存する月間ランキング名")
     parser.add_argument("--show", action="store_true")
+    parser.add_argument("--catalog", type=Path, help="再採点済みの全字カタログ")
     args = parser.parse_args()
     if args.matches is not None and (not args.series or args.matches < 1):
         parser.error("--matches は --series と一緒に1以上の整数で指定してください")
@@ -269,7 +271,7 @@ def main():
     if args.rated_once or args.series:
         print("TOP100入賞歴は匿名でも無期限公開・取消不可。試合中の退出は負けになります。")
     show = args.show or args.series
-    rows = load()
+    rows = load(args.catalog) if args.catalog else load()
     with sync_playwright() as pw:
         context = open_profile(pw, root, show)
         try:

@@ -120,3 +120,25 @@ python draw.py 木 --profile fitted --speed 225 --spacing 7 --show
 線幅を用紙の3.8%と仮定し、ぼかした誤差と輪郭の誤差を小さくするように、
 初期経路の各座標を用紙幅の±0.75%以内で調整します。得点そのものを予測するモデルではありません。
 初期経路は「木」専用であり、他の文字に対する自動経路生成は含みません。
+
+## Windowsのお手本で全字を再採点・最適化
+
+対戦に使うWindowsのPowerShellで、リポジトリ直下から実行します。
+
+```powershell
+python windows_routes.py
+```
+
+配布フォントを初回に取得し、対戦と同じ選択方法でChromiumを起動します。
+お手本を保存し、全1,068字の既存経路を再採点してから、97点未満の文字を低い順に探索します。
+「浅」はWindows向けの保存候補も再採点します。候補の順位付けと最終判定に同じお手本を使用し、
+完全版の予測が改善した経路だけを採用します。オンライン対戦や実サイトへの採点送信は行いません。
+
+- `runs/windows/refs.zip` はお手本、フォントのハッシュ、Chromiumの版です。既存のZIPは再利用します。
+- `before.jsonl` は全字再採点直後、`site.jsonl` は改善ごとに更新する全字カタログ、`progress.jsonl` は探索履歴です。いずれも同じフォルダ内です。
+- 再採点で止めるには初回に `--score-only`、最適化の続行は `python windows_routes.py --resume`。再採点中に中断した場合は全字を再採点します。ブラウザ更新後は `--out runs/windows2` など新しいフォルダを指定してください。
+- お手本だけを作るには `python windows_routes.py --export-only`。別環境では `python windows_routes.py --refs runs/windows/refs.zip` で取り込めます。入力線の描画は実行環境のChromiumを使います。
+- 過去の「浅」診断ZIPだけで検証する場合は `python windows_routes.py --asai-only --refs runs/asai-日時.zip` で実ファイル名を指定します。
+
+対戦時は `python duel.py --practice-once --show --catalog runs/windows/site.jsonl` のように指定します。
+`--catalog` 省略時は従来の `profiles/site.jsonl` を使います。

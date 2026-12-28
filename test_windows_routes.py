@@ -1,0 +1,39 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import windows_routes as w
+from diagnose_asai import baseline
+
+
+class WindowsRoutesTests(unittest.TestCase):
+    def test_export_and_read(self):
+        ref = baseline()["images"]["ref"]
+        handle = Mock()
+        handle.evaluate.return_value = w.pack(ref)
+        with tempfile.TemporaryDirectory() as folder, patch.object(w, "CHARS", "浅"):
+            path = Path(folder) / "refs.zip"
+            with patch.object(w.platform, "system", return_value="Linux"):
+                with self.assertRaises(ValueError):
+                    w.export_refs(handle, "156", path)
+            with patch.object(w.platform, "system", return_value="Windows"):
+                w.export_refs(handle, "161", path)
+            refs, env = w.read_refs(path)
+            self.assertEqual(refs["浅"], ref)
+            self.assertEqual(env["chromium"], "161")
+            with patch.object(w, "HASH", "wrong"):
+                with self.assertRaises(ValueError):
+                    w.read_refs(path)
+
+    def test_rescore_before_selection(self):
+        row = dict(w.load()["木"], score=99)
+        handle = Mock()
+        pinned = handle.evaluate_handle.return_value
+        with patch.object(w, "measure", return_value={"score": 94}), \
+                patch.object(w, "target97", side_effect=lambda h, r: r) as search:
+            result = w.evaluate(handle, row, baseline()["images"]["ref"], True)
+        self.assertEqual(result["score"], 94)
+        search.assert_called_once_with(pinned, result)
+        pinned.dispose.assert_called_once()
+        self.assertEqual(row["score"], 99)
