@@ -207,6 +207,85 @@ def diagonal(handle, row, ref, rounds=40):
     return trial if after < before else row
 
 
+# Start with the same central structure, then try 本/木 as part of a glyph.
+RELATED = "未末米来体休妹味束東果林森困条茶栄楽染乗村枝材秋相央大"
+
+
+def paper_center(handle, char, paths):
+    data = samples(paths, speed=285, char=char)
+    return handle.evaluate("""(render,d)=>{
+        const {origin,bounds}=render({...d,pathOnly:true}).path;
+        return origin.map((v,k)=>(v+bounds[k]/2)/2.56);
+    }""", data)
+
+
+def fit_hon(handle, row):
+    """Reconstruct 本 from the four long strokes in the 09b61ad catalog."""
+    paths = row["paths"][:4]
+    box = [182, 175]
+    for stage in range(9):
+        options = dict(box=box, tips=stage > 0)
+        if stage == 2:
+            center = paper_center(handle, "本", paths)
+            junction = [(56, 43), (62, 44), (67, 42), (67, 49), (62, 48), (56, 50)]
+            paths.append([[round(v+(z-63.5)*182/266.24, 2) for v, z in zip(center, pt)]
+                          for pt in junction])
+        if 2 <= stage < 6:
+            options.update(center=center, region=[51, 34, 74, 56], weight=(1.7, .15, 0, 0)[stage-2])
+        if stage >= 6:
+            options.update(center=center, patch=True)
+        result = handle.evaluate(SEARCH, dict(char="本", paths=paths, timed=True, inverse=options,
+                                              variant=3+100*stage+(100 if stage >= 6 else 0),
+                                              rounds=1800))
+        paths = result["paths"]
+
+    # Jointly fitted caps at (58,15) and (13,96), in percent of paper width.
+    paths[0][:4] = [[49.99, 18.37], [49.66, 19.38], [50.03, 20.4]]
+    paths[0][-3:] = [[48.56, 17.88], [46.21, 17.45]]
+    paths[1][:3] = [[16.26, 72.92], [16.45, 71.3], [20.17, 69.35]]
+    paths.append([[16.84, 71.57], [18.51, 71.19]])
+    for i in reversed(range(5, len(paths))):
+        candidate = paths[:i]+paths[i+1:]
+        if measure(handle, "本", candidate)["score"] == 99.95:
+            paths = candidate
+    return paths
+
+
+def joint_candidates(handle, row, ref):
+    char, paths = row["char"], row["paths"]
+    if char == "本" and route_id(row) == "abcc1bc4473a4cd55502":
+        yield fit_hon(handle, row)
+        return
+    if char in "未末米来":
+        for stage in range(4):
+            options = dict(box=ref["bounds"], tips=stage > 0)
+            if stage:
+                options.update(center=paper_center(handle, char, paths), region=[49, 50, 76, 76],
+                               weight=.35 if stage == 1 else 0, patch=stage >= 2)
+            paths = handle.evaluate(SEARCH, dict(char=char, paths=paths, variant=3+100*stage,
+                                                timed=True, inverse=options, rounds=1700))["paths"]
+            yield paths
+    # Retain the original bounding box as another starting point.
+    yield handle.evaluate(SEARCH, dict(char=char, paths=row["paths"], timed=True, fine=True,
+                                       residual=True, quick=True, variant=17, rounds=240, goal=.9995))
+
+
+def junction(handle, row, ref):
+    if row["score"] >= 99.95:
+        return row
+    char = row["char"]
+    target = thin(np.asarray(ref["pixels"]).reshape(128, 128)/255)
+    before = mismatch(handle, char, row["paths"], target)
+    best = row
+    for paths in joint_candidates(handle, row, ref):
+        trial = accept(handle, best, paths, "junction")
+        if trial is not best and mismatch(handle, char, paths, target) < before:
+            best = trial
+            if best["score"] == 99.95:
+                break
+    return best
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refs", type=Path, required=True)
@@ -215,6 +294,7 @@ def main():
     parser.add_argument("--chars", help="対象の文字列（省略時は全字）")
     parser.add_argument("--output", type=Path, required=True)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--junction", action="store_true", help="本と類似字の交差部と線端を調整")
     mode.add_argument("--diagonal", action="store_true", help="斜線の中心線を調整")
     mode.add_argument("--crossings", action="store_true", help="交差する文字の線端を調整")
     args = parser.parse_args()
@@ -228,7 +308,8 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
         handle = renderer(browser, font)
-        for char in dict.fromkeys(args.chars or rows):
+        default = "本"+RELATED if args.junction else rows
+        for char in dict.fromkeys(args.chars or default):
             if args.crossings and not has_crossing(refs[char]):
                 continue
             pinned = bind(handle, char, refs[char])
@@ -236,7 +317,9 @@ def main():
                 row = rows[char]
                 before = dict(row, **measure(pinned, char, row["paths"]))
                 best = before
-                if args.diagonal:
+                if args.junction:
+                    best = junction(pinned, before, refs[char])
+                elif args.diagonal:
                     best = diagonal(pinned, before, refs[char])
                 elif args.crossings:
                     best = capped(pinned, before)

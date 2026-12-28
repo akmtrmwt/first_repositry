@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, caps=false, diagonal=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, caps=false, diagonal=false, residual=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -194,6 +194,34 @@
         if (timed && points.length>=3) points.at(-1).width*=.8;
         return points;
     }
+    // Keep the original lines immutable so unchanged raster layers remain cached.
+    function patchAt(trial,x,y,random) {
+        let i,j;
+        const jitter=radius=>radius*(2*random()-1);
+        const round=v=>Math.round(100*v)/100;
+        if (random()<.63) {
+            const segment=[0,1].map(()=>[round(x+jitter(2.1)),round(y+jitter(2.1))]);
+            if (Math.hypot(segment[0][0]-segment[1][0],segment[0][1]-segment[1][1])<.35) return false;
+            if (segment.some(p=>p.some(v=>v<=0 || v>=100))) return false;
+            trial.push(segment);
+        } else {
+            let distance=Infinity;
+            trial.forEach((line,k)=>{
+                for (let n=1;n<line.length;n++) {
+                    const [a,b]=line[n-1],[u,v]=line[n];
+                    if (Math.hypot(u-a,v-b)<1.2) continue;
+                    const d=(x-(a+u)/2)**2+(y-(b+v)/2)**2+random()*8;
+                    if (d<distance) {distance=d;i=k;j=n;}
+                }
+            });
+            if (distance===Infinity) return false;
+            const line=trial[i]=trial[i].slice(), t=.15+.7*random();
+            const point=line[j-1].map((v,k)=>round(v+(line[j][k]-v)*t+jitter(1.1)));
+            if (point.some(v=>v<=0 || v>=100)) return false;
+            line.splice(j,0,point);
+        }
+        return true;
+    }
     if (inverse && typeof inverse==="object") {
         // Fit all folded strokes jointly: changing one extreme point can
         // change the normalization of every other stroke.
@@ -250,6 +278,16 @@
                 const unit=center ? Math.max(...box)/(104*2.56) : .675;
                 const x=(center?.[0]??50)+(pixel%128-63.5)*unit;
                 const y=(center?.[1]??50)+((pixel>>7)-63.5)*unit;
+                // At a residual pixel, try a small additional stroke or split
+                // the nearest segment so the rest of the arm stays fixed.
+                if (inverse.patch && random()<.7) {
+                    attempts++;
+                    if (!patchAt(trial,x,y,random)) continue;
+                    const next=loss(trial);
+                    if (next.value<best.value) best=current=next;
+                    else if (next.value<=current.value && random()<.055) current=next;
+                    continue;
+                }
                 let min=Infinity;
                 trial.forEach((line,k)=>line.forEach(([u,v],m)=>{
                     const d=(x-u)**2+(y-v)**2+random()*(region?13:tips?22:42);
@@ -383,7 +421,7 @@
         if (!winner || winner.value<baseline-.018) return null;
         best=winner;
     }
-    for (let i=0;i<5 && !caps && !diagonal && !folds && best.extra;i++) {
+    for (let i=0;i<5 && !caps && !diagonal && !residual && !folds && best.extra;i++) {
         const line=bridge(best);
         if (!line) break;
         const next=evaluate([...best.lines,line]);
@@ -496,7 +534,20 @@
     }
     for (let step=0;step<rounds;step++) {
         let trial=null;
-        if (diagonal) trial=diagonalMove(best,step);
+        if (residual) {
+            if (!best.errors) {
+                const actual=new Set(best.active), desired=new Set(target.active);
+                best.errors=target.active.filter(p=>!actual.has(p)).concat(best.active.filter(p=>!desired.has(p)));
+            }
+            if (!best.errors.length) break;
+            const pixel=best.errors[Math.floor(random()*best.errors.length)];
+            const {origin,bounds}=best.path;
+            const at=[pixel%128,pixel>>7].map((v,k)=>
+                (origin[k]+bounds[k]/2+(v-63.5)*Math.max(...bounds)/104)/2.56);
+            trial=best.lines.slice();
+            if (!patchAt(trial,at[0],at[1],random)) continue;
+        }
+        else if (diagonal) trial=diagonalMove(best,step);
         else if (caps) trial=capMove(best.lines);
         else if (guided && step%4!==3) trial=guidedMove(best,step);
         if ((caps || diagonal) && !trial) continue;

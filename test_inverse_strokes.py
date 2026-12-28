@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from inverse_strokes import (accept, capped, diagonal, guided, has_crossing,
-                             has_diagonal, horizontal_seed)
+                             has_diagonal, horizontal_seed, junction, RELATED)
 from site_catalog import WINDOWS_CATALOG, load
 
 
@@ -24,7 +24,7 @@ class InverseStrokeTests(unittest.TestCase):
             horizontal_seed(ref, 3)
 
     def test_full_score_wins_over_skeleton_fit(self):
-        row = load(WINDOWS_CATALOG)["本"]
+        row = dict(load(WINDOWS_CATALOG)["本"], score=98.89)
         paths = [[[20, 50], [80, 50]]]
         handle = Mock()
         handle.evaluate.return_value = paths
@@ -59,7 +59,7 @@ class InverseStrokeTests(unittest.TestCase):
         self.assertTrue(has_crossing(ref))  # diagonal X
 
     def test_cap_search_checks_full_score(self):
-        row = load(WINDOWS_CATALOG)["本"]
+        row = dict(load(WINDOWS_CATALOG)["本"], score=98.89)
         paths = [[[20, 49], [20, 51], [80, 50]]]
         handle = Mock()
         handle.evaluate.return_value = paths
@@ -88,13 +88,29 @@ class InverseStrokeTests(unittest.TestCase):
             self.assertIs(diagonal(handle, row, ref), trial)
         self.assertTrue(handle.evaluate.call_args.args[1]["diagonal"])
 
+    def test_saved_hon(self):
+        rows = load(WINDOWS_CATALOG)
+        self.assertTrue(set(RELATED) <= rows.keys())
+        self.assertEqual(len(RELATED), len(set(RELATED)))
+        self.assertEqual(rows["本"]["score"], 99.95)
+        self.assertIs(junction(None, rows["本"], None), rows["本"])
+
+    def test_junction_compares_full_score_and_centerline(self):
+        row = dict(char="未", score=98.49, paths=[])
+        ref = {"pixels": np.zeros(128**2)}
+        trials = [dict(row, score=score) for score in (99.1, 99.4, 99.2)]
+        with patch("inverse_strokes.joint_candidates", return_value=[1, 2, 3]), patch(
+                "inverse_strokes.accept", side_effect=trials), patch(
+                "inverse_strokes.mismatch", side_effect=[100, 30, 101, 25]):
+            self.assertIs(junction(None, row, ref), trials[-1])
+
     def test_saved_ki(self):
         row = load(WINDOWS_CATALOG)["木"]
         self.assertEqual(row["score"], 99.95)
         self.assertIs(diagonal(None, row, None), row)
 
     def test_reject_overtime(self):
-        row = load(WINDOWS_CATALOG)["本"]
+        row = dict(load(WINDOWS_CATALOG)["本"], score=98.89)
         with patch("inverse_strokes.measure") as check:
             self.assertIs(accept(None, row, [[[10, 10], [90, 90]]]*10, "guided"), row)
         check.assert_not_called()
