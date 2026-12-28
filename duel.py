@@ -2,6 +2,7 @@
 import argparse
 import re
 import shutil
+import signal
 import time
 from datetime import datetime
 
@@ -90,7 +91,7 @@ def open_profile(pw, root, show):
     profile.mkdir(mode=0o700, parents=True, exist_ok=True)
     return pw.chromium.launch_persistent_context(
         user_data_dir=str(profile.resolve()), executable_path=shutil.which("chromium"),
-        headless=not show, viewport={"width": 900, "height": 960}, locale="ja-JP")
+        handle_sigint=False, headless=not show, viewport={"width": 900, "height": 960}, locale="ja-JP")
 
 
 def version(page):
@@ -127,7 +128,7 @@ def lobby(page, rated=None):
           "配信版", version(page) or "不明", flush=True)
 
 
-def enter_match(page, rows, report, rated):
+def enter_match(page, rows, report, rated, stopping):
     for attempt in range(2):
         if page.url != DUEL or report["rounds"]:
             raise SystemExit("対戦の状態を確認できないため再申込を停止しました")
@@ -138,6 +139,8 @@ def enter_match(page, rows, report, rated):
         try:
             if page.get_by_text(RULE_CHANGE).first.is_visible():
                 raise RulesChanged
+            if stopping():
+                return None
             page.get_by_role("button", name=FIND, exact=True).click()
             page.wait_for_timeout(500)
             return play(page, rows, report)
@@ -167,24 +170,33 @@ def set_name(page, name):
     page.get_by_text("名前を保存しました。", exact=True).wait_for(timeout=15000)
 
 
-def session(page, rows, root, *, series=False, show=False, name=None, rated=True):
+def session(page, rows, root, *, series=False, show=False, name=None, rated=True,
+            matches=None, stopping=lambda: False):
     page.set_default_timeout(8000)
     lobby(page, rated)
     if show:
         page.bring_to_front()
+    if show and not series:
         input("全国対戦画面を確認し、端末で Enter を押すと1試合開始します。中止は Ctrl+C ")
-    while True:
+    completed = 0
+    while not stopping():
         if page.url != DUEL:
             raise SystemExit("全国対戦画面から移動したため停止しました")
         folder = new_match(root)
         report = dict(start=datetime.now().astimezone().isoformat(), rated=rated, rounds=[])
         try:
-            if not enter_match(page, rows, report, rated):
+            result = enter_match(page, rows, report, rated, stopping)
+            if result is None:
+                report["error"] = "申込前に停止"
+                return
+            if not result:
                 raise SystemExit("試合結果を確認できませんでした。再申込は行いません")
             print(report["result"], report["total"], report["rating"])
             save(folder, report)
             page.locator(".brush-verdict").scroll_into_view_if_needed()
             page.screenshot(path=folder/"result.png")
+            if series and "中止" in report["result"]:
+                raise SystemExit("試合が中止されたため連戦を停止しました")
             if name:
                 set_name(page, name)
                 report["name_saved"] = True
@@ -198,22 +210,47 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
             if show:
                 input("試合終了。Enter で閉じます ")
             return
-        if input("次のレート戦に参加しますか？ y で参加、Enter で終了 ").strip().lower() != "y":
+        completed += 1
+        if completed == matches or stopping():
             return
+        print(f"{completed}試合完了。5秒後に次のレート戦へ進みます。終了は Ctrl+C", flush=True)
+        for _ in range(20):
+            page.wait_for_timeout(250)
+            if stopping() or page.url != DUEL:
+                return
         lobby(page, rated)
+
+
+def run_series(page, rows, root, name, matches):
+    stop = False
+
+    def request_stop(signum, frame):
+        nonlocal stop
+        stop = True
+
+    print("自動連戦を開始します。Ctrl+C で次の申込を停止します。", flush=True)
+    previous = signal.signal(signal.SIGINT, request_stop)
+    try:
+        session(page, rows, root, series=True, show=True, name=name,
+                matches=matches, stopping=lambda: stop)
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--rated-once", action="store_true", help="月間レート戦に1回参加")
-    modes.add_argument("--series", action="store_true", help="ブラウザを表示し毎試合後に再戦を選択")
+    modes.add_argument("--series", action="store_true", help="ブラウザを表示し月間レート戦に自動で連続参加")
     modes.add_argument("--practice-once", action="store_true", help="レートに影響しない練習対戦を1回")
     modes.add_argument("--check", action="store_true", help="全国対戦画面の更新と確認のみ。申込なし")
     modes.add_argument("--stats", action="store_true", help="戦績を表示しCSVを再出力")
+    parser.add_argument("--matches", type=int, help="--series の試合数上限（省略時は無制限）")
     parser.add_argument("--name", help="試合終了後に保存する月間ランキング名")
     parser.add_argument("--show", action="store_true")
     args = parser.parse_args()
+    if args.matches is not None and (not args.series or args.matches < 1):
+        parser.error("--matches は --series と一緒に1以上の整数で指定してください")
     root = data_dir()
     print("対戦データ", root)
     if args.stats:
@@ -237,7 +274,9 @@ def main():
                     raise SystemExit("対戦ルール変更の通知が表示されています")
                 print("対戦申込は行っていません")
                 return
-            session(page, rows, root, series=args.series, show=show, name=args.name,
+            if args.series:
+                return run_series(page, rows, root, args.name, args.matches)
+            session(page, rows, root, show=show, name=args.name,
                     rated=not args.practice_once)
         finally:
             context.close()

@@ -19,19 +19,27 @@ python duel.py --rated-once --show
 既に work ブランチを取得している場合は PowerShell で次を実行する。
 
 ```powershell
-Set-Location "$HOME\first_repositry"
+Set-Location "$HOME\AI\first_repositry"
 git pull --ff-only origin work
 python duel.py --series
 ```
 
-ブラウザ表示は自動で有効になる。画面を確認してから端末で Enter を押すと開始。試合後に端末で `y` を入力して Enter を押すと同じブラウザで次の試合を申し込む。Enter だけなら終了する。対戦中に同じコマンドを別ウィンドウで起動しない。試合結果が確認できなければ連続対戦は停止する。
+**`--series` は初戦から確認入力なしで月間レート戦に参加する。** ブラウザは自動表示され、結果の記録後に5秒待って同じブラウザで次の試合に進む。試合数を指定しなければ無制限に続く。10試合で自動終了する例を示す。
+
+```powershell
+python duel.py --series --matches 10 --name "サザエさん症候群なう"
+```
+
+- PowerShell で Ctrl+C を押すと次の申込を停止する。申込済みならその試合の結果を保存してから終了する。途中退出は負けになるため、ブラウザは閉じずに待つ。
+- 試合が中止された場合や結果が確認できない場合は停止する。同じコマンドを別ウィンドウで同時に起動しない。
+- `--matches` は1以上の整数を指定する。`--name` は初戦終了後に保存される。保存済みなら省略できる。
 
 ### 「対戦ルールが変わりました」と表示されたとき
 
 試合開始前に古いプログラムが待機したままなら PowerShell で Ctrl+C を押して終了する。専用プロフィールを削除する必要はない。
 
 ```powershell
-Set-Location "$HOME\first_repositry"
+Set-Location "$HOME\AI\first_repositry"
 git pull --ff-only origin work
 python duel.py --check
 ```

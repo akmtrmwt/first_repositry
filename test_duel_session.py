@@ -1,4 +1,5 @@
 import csv
+import signal
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,7 +7,7 @@ from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
-from duel import SITE, open_profile, session
+from duel import SITE, open_profile, run_series, session
 from duel_history import summary
 
 
@@ -42,8 +43,8 @@ class SessionTest(unittest.TestCase):
             ctx = open_profile(pw, root, False)
             try:
                 page = fake_site(ctx)
-                with patch("builtins.input", side_effect=["", "y", ""]):
-                    session(page, {}, root, series=True, show=True, name="テスト")
+                with patch("builtins.input", side_effect=AssertionError("unexpected prompt")):
+                    run_series(page, {}, root, "テスト", 2)
             finally:
                 ctx.close()
             ctx = open_profile(pw, root, False)
@@ -60,6 +61,41 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(rows[0]["after"], "1512")
             self.assertEqual(rows[1]["mine"], "410.00")
             self.assertEqual(len(list(root.glob("matches/*/result.png"))), 2)
+
+    def test_stop_during_match(self):
+        from duel import play
+
+        def interrupt(*args):
+            signal.raise_signal(signal.SIGINT)
+            return play(*args)
+
+        previous = signal.getsignal(signal.SIGINT)
+        with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
+            root = Path(temp)
+            ctx = open_profile(pw, root, False)
+            try:
+                page = fake_site(ctx)
+                with patch("duel.play", side_effect=interrupt):
+                    run_series(page, {}, root, None, 2)
+                self.assertEqual(page.evaluate("localStorage.games"), "1")
+                self.assertEqual(len(list(root.glob("matches/*/result.png"))), 1)
+                self.assertEqual(signal.getsignal(signal.SIGINT), previous)
+            finally:
+                ctx.close()
+
+    def test_cancelled_series(self):
+        with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
+            root = Path(temp)
+            ctx = open_profile(pw, root, False)
+            try:
+                html = LOBBY.replace("勝ち！", "対戦中止")
+                ctx.route("**/*", lambda route: route.fulfill(content_type="text/html", body=html))
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                with self.assertRaisesRegex(SystemExit, "中止"):
+                    run_series(page, {}, root, None, 2)
+                self.assertEqual(page.evaluate("localStorage.games"), "1")
+            finally:
+                ctx.close()
 
     def test_missing_result(self):
         self.assertIsNone(summary({"rounds": []}))

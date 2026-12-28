@@ -1,6 +1,6 @@
 # 美文字のマウス描画実験
 
-[対戦専用ブラウザと戦績管理](docs/duel.md) を使う場合は `python duel.py --series` で観戦しながら試合ごとに再戦を選べます。戦績の確認は `python duel.py --stats` です。
+[対戦専用ブラウザと戦績管理](docs/duel.md) を使う場合は `python duel.py --series` で初戦から確認入力なしで自動連戦します。10試合で終了するには `--matches 10` を追加します。戦績の確認は `python duel.py --stats` です。
 
 [配布フォント全1,068字の対戦前練習](docs/site.md) に対応しました。1文字の描画は `python draw.py 学 --profile site --show`、フォント準備後の連続ローカル採点は `python site_practice.py "$BIMOJI_FONT" 学校議` で実行できます。
 
