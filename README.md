@@ -1,5 +1,9 @@
 # 美文字のマウス描画実験
 
+[研究報告 — 採点の仕組み、描画経路、全28試行の記録と今後の改善点](docs/research.md)
+
+「木」の推奨設定は `--profile fitted --speed 225 --spacing 7` です。オフライン採点で96.19点と95.80点を記録しました。
+
 Python 3.12 と Playwright で「一」「十」「三」「日」「木」を一画ずつ描きます。
 仮想環境で以下を実行します。PATH に chromium がある場合はそちらを優先します。
 
@@ -62,7 +66,7 @@ seconds はペン移動を含む描画の実測秒数です。
 ```sh
 # 3通りの組み合わせをオフライン採点
 python experiment.py --combined
-# 最高点を得た設定をローカル練習用紙で確認
+# 初期9試行で最高点を得た設定をローカル練習用紙で確認
 python draw.py 木 --scale 0.97 --sweep 4 --speed 70 --spacing 4 --show
 ```
 
