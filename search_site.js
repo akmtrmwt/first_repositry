@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, caps=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, caps=false, diagonal=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -197,7 +197,7 @@
     if (inverse && typeof inverse==="object") {
         // Fit all folded strokes jointly: changing one extreme point can
         // change the normalization of every other stroke.
-        const {box, tips=false}=inverse;
+        const {box, tips=false, center, region, weight=0}=inverse;
         const desired=new Set(target);
         const cache={path:new WeakMap(), ink:new WeakMap()}, memo=new WeakMap();
         function loss(lines) {
@@ -211,7 +211,18 @@
             for (const p of missing) errors.push(p);
             const aspect=Math.abs(Math.log((path.bounds[0]/path.bounds[1])/(ref.bounds[0]/ref.bounds[1])));
             const penalty=box ? 50*(Math.abs(path.bounds[0]-box[0])+Math.abs(path.bounds[1]-box[1])) : 80*aspect;
-            return {lines,errors,value:errors.length+100*wobble+penalty};
+            // Junctions can have the right centerline on each arm but join
+            // at the wrong pixel. First fit the solid mask in that region.
+            const value=errors.length+100*wobble+penalty;
+            const count=errors.length;
+            if (weight && region) {
+                const [left,top,right,bottom]=region;
+                for (let y=top;y<=bottom;y++) for (let x=left;x<=right;x++) {
+                    const k=y*128+x;
+                    if ((path.pixels[k]>=115)!==(ref.pixels[k]>=115)) errors.push(k);
+                }
+            }
+            return {lines,errors,count,value:value+weight*(errors.length-count)};
         }
         if (box && !tips) {
             const raw=render({char,strokes:paths.map(samples),pathOnly:true}).path;
@@ -236,17 +247,19 @@
             let i=Math.floor(random()*trial.length), j=Math.floor(random()*trial[i].length);
             if (current.errors.length && random()<(tips?1:.8)) {
                 const pixel=current.errors[Math.floor(random()*current.errors.length)];
-                const x=50+(pixel%128-63.5)*.675, y=50+((pixel>>7)-63.5)*.675;
+                const unit=center ? Math.max(...box)/(104*2.56) : .675;
+                const x=(center?.[0]??50)+(pixel%128-63.5)*unit;
+                const y=(center?.[1]??50)+((pixel>>7)-63.5)*unit;
                 let min=Infinity;
                 trial.forEach((line,k)=>line.forEach(([u,v],m)=>{
-                    const d=(x-u)**2+(y-v)**2+random()*(tips?22:42);
+                    const d=(x-u)**2+(y-v)**2+random()*(region?13:tips?22:42);
                     if (d<min){min=d;i=k;j=m;}
                 }));
             }
             const line=trial[i]=trial[i].slice();
             const amp=(tips?[.25,.5,.9,1.45]:[.12,.3,.5,.8])[attempts++%4];
             line[j]=line[j].map(v=>Math.round((v+(random()*2-1)*amp)*100)/100);
-            if (tips && attempts%2===0) {
+            if (tips && attempts%(region?5:2)===0) {
                 const [x,y]=line[j];
                 line.forEach(([a,b],k)=>{
                     if (k!==j && (x-a)**2+(y-b)**2<24 && random()<.66)
@@ -257,7 +270,7 @@
             if (next.value<current.value || (next.value===current.value && random()<.28)) current=next;
             if (next.value<best.value) best=next;
         }
-        return {paths:best.lines,attempts,errors:best.errors};
+        return {paths:best.lines,attempts,errors:best.errors.slice(0,best.count)};
     }
     if (inverse) {
         if (!timed || char!=="一" || paths.length!==1)
@@ -370,7 +383,7 @@
         if (!winner || winner.value<baseline-.018) return null;
         best=winner;
     }
-    for (let i=0;i<5 && !caps && !folds && best.extra;i++) {
+    for (let i=0;i<5 && !caps && !diagonal && !folds && best.extra;i++) {
         const line=bridge(best);
         if (!line) break;
         const next=evaluate([...best.lines,line]);
@@ -438,9 +451,55 @@
         trial[i]=reverse?line.reverse():line;
         return trial;
     }
+    // Split a slanted segment near a missing skeleton pixel. Keep both ends
+    // in place and move the new point across the stroke, not along it.
+    function diagonalMove(state,step) {
+        const {lines,active,path}=state;
+        if (!state.segments) {
+            const drawn=new Set(active);
+            const scale=Math.max(...path.bounds)/104;
+            const missing=target.active.filter(p=>!drawn.has(p)).map(p=>
+                [p%128,p>>7].map((v,k)=>(path.origin[k]+path.bounds[k]/2+(v-63.5)*scale)/2.56));
+            const segments=[];
+            lines.forEach((line,i)=>{
+                for (let j=1;j<line.length;j++) {
+                    const [x,y]=line[j-1], dx=line[j][0]-x, dy=line[j][1]-y;
+                    const len=Math.hypot(dx,dy);
+                    if (len<2 || Math.min(Math.abs(dx),Math.abs(dy))<.38*len) continue;
+                    for (const [u,v] of missing) {
+                        const t=((u-x)*dx+(v-y)*dy)/(len*len);
+                        const d=((u-x)*dy-(v-y)*dx)/len;
+                        if (t>=0 && t<=1 && Math.abs(d)<1.65)
+                            segments.push({i,j,x,y,dx,dy,t,d,len});
+                    }
+                }
+            });
+            state.segments=segments;
+        }
+        if (!state.segments.length) return null;
+        const {i,j,x,y,dx,dy,t,d,len}=state.segments[Math.floor(random()*state.segments.length)];
+        // A short overdraw can change one edge of the thinned diagonal.
+        if (step%3!==2) {
+            const patch=[0,1].map(()=>[x+t*dx,y+t*dy].map(v=>round(v+random()*4-2)));
+            if (patch.flat().some(v=>v<=0 || v>=100) ||
+                Math.hypot(patch[0][0]-patch[1][0],patch[0][1]-patch[1][1])<.3) return null;
+            return [...lines,patch];
+        }
+        const u=Math.max(.18,Math.min(.82,t+.4*(random()-.5)));
+        const offset=(step%2 ? random()*2-1 : d)*[.24,.45,.7,1][(step>>1)%4]/len;
+        const point=[round(x+u*dx+offset*dy),round(y+u*dy-offset*dx)];
+        if (point.some(v=>v<=0 || v>=100)) return null;
+        const trial=lines.slice();
+        trial[i]=lines[i].slice();
+        trial[i].splice(j,0,point);
+        return trial;
+    }
     for (let step=0;step<rounds;step++) {
-        let trial=caps ? capMove(best.lines) : guided && step%4!==3 ? guidedMove(best,step) : null;
-        if (caps && !trial) continue;
+        let trial=null;
+        if (diagonal) trial=diagonalMove(best,step);
+        else if (caps) trial=capMove(best.lines);
+        else if (guided && step%4!==3) trial=guidedMove(best,step);
+        if ((caps || diagonal) && !trial) continue;
         if (!trial && !fine && step<4) {
             const scale=[1.025,1.05,.975,1.015][step];
             trial=base.map(line=>line.map(p=>p.map(v=>round(50+(v-50)*scale))));

@@ -1,5 +1,6 @@
 """Use normalized Windows skeletons to refine existing timed routes offline."""
 import argparse
+import math
 import shutil
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from diagnose_asai import font_file
 from local_score import renderer
 from optimize_site import SEARCH
 from site_catalog import WINDOWS_CATALOG, load, route_id, validate
-from site_routes import estimate, measure
+from site_routes import estimate, measure, samples
 from skeleton import thin
 from windows_routes import bind, read_refs, save
 
@@ -133,6 +134,79 @@ def capped(handle, row, rounds=96):
     return accept(handle, row, paths, "cap")
 
 
+def has_diagonal(paths, minimum=9):
+    """Look for a sustained slope, excluding small deviations from straight bars."""
+    for line in paths:
+        run = 0
+        last = None
+        for (x, y), (u, v) in zip(line, line[1:]):
+            dx, dy = u-x, v-y
+            length = math.hypot(dx, dy)
+            direction = (dx > 0, dy > 0)
+            if last != direction:
+                run = 0
+            last = direction
+            run = run+length if min(abs(dx), abs(dy)) >= .38*length else 0
+            if run >= minimum:
+                return True
+    return False
+
+
+def mismatch(handle, char, paths, target):
+    data = samples(paths, speed=285, char=char)
+    pixels = handle.evaluate("(render,d)=>Array.from(render({...d,pathOnly:true}).path.pixels)", data)
+    return np.count_nonzero(thin(np.asarray(pixels).reshape(128, 128)/255) ^ target)
+
+
+def fit_ki(handle, row):
+    """Rebuild the fitted 木 from its pre-diagonal Windows route."""
+    paths = row["paths"]
+    box = [173, 171]
+
+    def fit(seed, rounds, **options):
+        result = handle.evaluate(SEARCH, dict(char="木", paths=paths, timed=True,
+                                              inverse=dict(box=box, **options),
+                                              variant=seed, rounds=rounds))
+        return result["paths"]
+
+    for seed in (36, 136, 236, 336):
+        paths = fit(seed, 2100, tips=seed != 36)
+
+    # Trace the inside of the junction before thinning. These anchors are in
+    # the normalized 128px reference. Use the actual 256px drawing origin.
+    data = samples(paths, speed=285, char="木")
+    origin = handle.evaluate("(render,d)=>render({...d,pathOnly:true}).path.origin", data)
+    center = [(x+w/2)/2.56 for x, w in zip(origin, box)]
+    junction = [(57, 46), (61, 47), (66, 45), (65, 51), (60, 53), (56, 54)]
+    paths.append([[round(v+(a-63.5)*box[0]/(104*2.56), 2) for v, a in zip(center, point)]
+                  for point in junction])
+    for seed, weight in zip((38, 138, 238, 338), (1.6, .13, 0, 0)):
+        paths = fit(seed, 1500, tips=True, region=[51, 36, 73, 59], center=center, weight=weight)
+
+    # The smallest successful subset of the overdraws near pixel (22, 92).
+    paths.append([[23.19, 68.38], [24.3, 66.4]])
+    return accept(handle, row, paths, "diagonal")
+
+
+def diagonal(handle, row, ref, rounds=40):
+    if row["score"] >= 99.95 or not has_diagonal(row["paths"]):
+        return row
+    char = row["char"]
+    if char == "木" and route_id(row) == "8194dfe0e79168720a8a":
+        trial = fit_ki(handle, row)
+    else:
+        paths = handle.evaluate(SEARCH, dict(char=char, paths=row["paths"], timed=True,
+                                            diagonal=True, quick=True, fine=True, variant=16,
+                                            rounds=rounds, goal=.9995))
+        trial = accept(handle, row, paths, "diagonal")
+    if trial is row:
+        return row
+    target = thin(np.asarray(ref["pixels"]).reshape(128, 128)/255)
+    before = mismatch(handle, char, row["paths"], target)
+    after = mismatch(handle, char, trial["paths"], target)
+    return trial if after < before else row
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refs", type=Path, required=True)
@@ -140,7 +214,9 @@ def main():
     parser.add_argument("--font", type=Path)
     parser.add_argument("--chars", help="対象の文字列（省略時は全字）")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--crossings", action="store_true", help="交差する文字の線端を調整")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--diagonal", action="store_true", help="斜線の中心線を調整")
+    mode.add_argument("--crossings", action="store_true", help="交差する文字の線端を調整")
     args = parser.parse_args()
     if args.output.exists() or args.output.with_suffix(".tmp").exists():
         parser.error("出力は新しいファイル名を指定してください")
@@ -160,7 +236,9 @@ def main():
                 row = rows[char]
                 before = dict(row, **measure(pinned, char, row["paths"]))
                 best = before
-                if args.crossings:
+                if args.diagonal:
+                    best = diagonal(pinned, before, refs[char])
+                elif args.crossings:
                     best = capped(pinned, before)
                 elif best["score"] < 99.95:
                     best = guided(pinned, before)

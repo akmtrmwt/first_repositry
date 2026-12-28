@@ -128,7 +128,7 @@ Windows の `duel.py` は [Windows向け経路](profiles/site-windows.jsonl) を
 [Windowsでの予測得点一覧](docs/windows-scores.csv) の before と after は同じWindowsのお手本で採点した最適化前後の値です。
 ほかのOSでは従来の `profiles/site.jsonl` を使います。`audit_duel.py --current` も同じ基準です。
 
-[中心線の逆算と検証結果](docs/windows-9995.md) では「一」「二」「三」「十」のWindows基準のローカル予測が99.95点になりました。通常の対戦では計算済みの経路を読み込むため、再探索は不要です。
+[中心線の逆算と検証結果](docs/windows-9995.md) では「一」「二」「三」「十」「木」のWindows基準のローカル予測が99.95点になりました。通常の対戦では計算済みの経路を読み込むため、再探索は不要です。
 
 ## Windowsのお手本で全字を再採点・最適化（任意）
 
