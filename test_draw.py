@@ -70,8 +70,22 @@ class DrawingTest(unittest.TestCase):
             strokes = trajectory("木", 1, 0, 0, profile=name)
             self.assertEqual(len(strokes), 4)
             self.assertTrue(all(0 < v < 1 for s in strokes for p in s for v in p))
-            with self.assertRaises(ValueError):
-                trajectory("日", 1, 0, 0, profile=name)
+            if name != "optimized":
+                with self.assertRaises(ValueError):
+                    trajectory("日", 1, 0, 0, profile=name)
+
+    def test_other_profiles(self):
+        from draw import GLYPHS
+        from optimize_ki import samples
+        for char in "一十三日大":
+            with self.subTest(char=char):
+                strokes = trajectory(char, 1, 0, 0, profile="optimized")
+                self.assertEqual(list(map(len, strokes)), list(map(len, GLYPHS[char])))
+                self.assertTrue(all(0 < v < 1 for s in strokes for p in s for v in p))
+                paths = [[(100*x, 100*y) for x, y in line] for line in strokes]
+                data = samples(paths, char=char)
+                self.assertEqual(data["char"], char)
+                self.assertLess(data["strokes"][-1][-1]["t"], 8200)
 
     def test_sections(self):
         import numpy as np

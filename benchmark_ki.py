@@ -7,12 +7,12 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from draw import LOCAL, PROFILES, draw
+from draw import GLYPHS, LOCAL, PROFILES, draw
 from local_score import renderer, replay
 from optimize_ki import GAP, SIDE, SPEED
 
 
-def run(page, handle, paths, speed, save=None):
+def run(page, handle, paths, speed, save=None, char="木"):
     page.get_by_role("button").click()
     paper = page.locator("canvas")
     page.evaluate("window.lines = []")
@@ -23,7 +23,7 @@ def run(page, handle, paths, speed, save=None):
     strokes = page.evaluate("window.lines")
     if len(strokes) != len(paths) or any(len(line) < 2 for line in strokes):
         raise RuntimeError("Incomplete drawing")
-    data = dict(mode="full", legacy=False, char="木", strokes=strokes)
+    data = dict(mode="full", legacy=False, char=char, strokes=strokes)
     if save:
         save.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
     result = replay(handle, data, rebuild=True)
@@ -35,6 +35,7 @@ def main():
     parser.add_argument("font", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--save", type=Path, help="保存するローカル入力記録のフォルダ")
+    parser.add_argument("--batch", action="store_true", help="文字別の軌跡を初期値と比較")
     args = parser.parse_args()
     if args.save:
         args.save.mkdir(exist_ok=True, parents=True)
@@ -56,11 +57,20 @@ def main():
             paper.addEventListener('pointerdown', e => {window.lines.push([]);record(e)});
             paper.addEventListener('pointermove', e => {if (e.buttons & 1) record(e)});
         }""", SIDE)
-        for speed in (SPEED, 180, 280):
-            for name, route in (("fitted", PROFILES["fitted"]), ("candidate", paths)):
-                save = args.save / f"{name}-{speed}.json" if args.save else None
-                result = run(page, handle, route, speed, save)
-                print(json.dumps(dict(profile=name, **result)), flush=True)
+        if args.batch:
+            cases = [(char, SPEED, GLYPHS[char], route) for char, route in paths.items()]
+        else:
+            cases = [("木", speed, PROFILES["fitted"], paths) for speed in (SPEED, 180, 280)]
+        for char, speed, baseline, candidate in cases:
+            base_name = "base" if args.batch else "fitted"
+            prefix = char + "-" if args.batch else ""
+            for name, route in ((base_name, baseline), ("candidate", candidate)):
+                save = args.save / f"{prefix}{name}-{speed}.json" if args.save else None
+                result = run(page, handle, route, speed, save, char)
+                row = dict(profile=name, **result)
+                if args.batch:
+                    row = dict(char=char, **row)
+                print(json.dumps(row, ensure_ascii=False), flush=True)
         browser.close()
 
 

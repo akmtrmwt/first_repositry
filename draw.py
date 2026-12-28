@@ -19,6 +19,9 @@ GLYPHS = {
           [(48, 16), (48.5, 20), (48.5, 84)],
           [(47, 39), (43, 46), (38, 52.5), (32, 59), (25, 65), (15, 72.5)],
           [(50, 38.5), (55, 45), (61, 51), (68, 57), (76, 63), (84, 68)]],
+    "大": [[(17, 40), (50, 38), (82, 36)],
+          [(50, 15), (49, 36), (45, 51), (37, 65), (28, 74), (15, 82)],
+          [(50, 39), (57, 52), (69, 68), (84, 80)]],
     "一": [[(13, 52), (87, 48)]],
     "十": [[(12, 42), (88, 39)], [(50, 10), (50, 90)]],
     "三": [[(23, 24), (77, 21)], [(28, 50), (72, 48)], [(12, 79), (88, 76)]],
@@ -94,9 +97,12 @@ PROFILES = {
 
 def trajectory(char, scale, dx, dy, sweep=0, profile="base"):
     glyph = GLYPHS[char]
-    if profile != "base":
+    if profile == "optimized" and char != "木":
+        profiles = LOCAL.parent / "profiles/others.json"
+        glyph = json.loads(profiles.read_text(encoding="utf8"))[char]
+    elif profile != "base":
         if char != "木" or sweep or profile not in PROFILES:
-            raise ValueError("補正済みの軌跡は木のみ対応し、払いの追加補正はできません")
+            raise ValueError("この文字・払い補正の組み合わせには未対応です")
         glyph = PROFILES[profile]
     if not math.isfinite(scale) or scale <= 0:
         raise ValueError("倍率には正の有限値を指定してください")

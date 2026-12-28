@@ -41,7 +41,7 @@ python local_score.py "$BIMOJI_FONT" fixtures/ki/*.json --rebuild
 python -m unittest -v
 ```
 
-BIMOJI_FONT を設定しない場合、フォントが必要な照合テストはスキップされる。新しい入力は JSON のトップレベルを received と同じ構造にし、char に「木」、mode に full、legacy に false、strokes に画ごとの点列を入れる。座標 x、y は用紙左上を原点とした0〜1の値。通常は各点の width（用紙幅に対する比率）を使用する。--rebuild では x、y、t から線幅を復元する。新規記録を採る場合だけ、対応版で「木」が出題されているときに python capture_trials.py または python capture_trials.py --holdout を使う。
+BIMOJI_FONT を設定しない場合、フォントが必要な照合テストはスキップされる。新しい入力は JSON のトップレベルを received と同じ構造にし、char に対象文字（例「木」）、mode に full、legacy に false、strokes に画ごとの点列を入れる。座標 x、y は用紙左上を原点とした0〜1の値。通常は各点の width（用紙幅に対する比率）を使用する。--rebuild では x、y、t から線幅を復元する。「一・十・三・日・大」にも「木」と同じマウスの基準線幅 0.033 を使用している。実サイトとの照合は「木」のみ。新規記録を採る場合だけ、対応版で「木」が出題されているときに python capture_trials.py または python capture_trials.py --holdout を使う。
 
 ## 適用範囲
 

@@ -12,6 +12,7 @@ from scipy.ndimage import convolve1d
 
 from skeleton import geometry
 from verify_reference import RENDER
+from draw import GLYPHS
 
 
 def rounded(x):
@@ -140,8 +141,8 @@ def replay(handle, received, rebuild=False):
     if not any(received["strokes"]):
         return dict.fromkeys(("score", "recall", "precision", "ink", "size", "offset"), 0)
     if rebuild:
-        if received["char"] != "木":
-            raise ValueError("線幅再計算は木のマウス入力専用です")
+        if received["char"] not in GLYPHS:
+            raise ValueError("この文字のマウス線幅は未対応です")
         received = dict(received, strokes=[mouse_widths(s) for s in received["strokes"]])
     return score(handle.evaluate("(render, input) => render(input)", received))
 

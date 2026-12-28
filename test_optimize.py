@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright
 
 from draw import PROFILES
 from local_score import renderer
-from optimize_ki import samples, validate
+from optimize_ki import align, samples, validate
 
 
 class OptimizeTest(unittest.TestCase):
@@ -19,6 +19,11 @@ class OptimizeTest(unittest.TestCase):
         self.assertEqual(line[-1], dict(x=.4, y=.5, t=1000))
         with self.assertRaises(ValueError):
             samples(paths, speed=0)
+
+    def test_align_horizontal(self):
+        import numpy as np
+        path = align([[(0, 10), (100, 10)]], np.array([179.2, 10]))
+        self.assertEqual(path, [[[16.9, 50], [83.1, 50]]])
 
     def test_speed_does_not_shift_path(self):
         def xy(speed):

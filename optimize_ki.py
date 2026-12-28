@@ -1,4 +1,4 @@
-"""Search four-stroke 木 paths on a local Chromium canvas."""
+"""Search handwriting paths on a local Chromium canvas."""
 import argparse
 import base64
 import json
@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from playwright.sync_api import sync_playwright
 
-from draw import PROFILES
+from draw import GLYPHS, PROFILES
 from local_score import mouse_widths, renderer, replay
 from skeleton import geometry
 
@@ -19,7 +19,7 @@ SPEED = 225
 GAP = 7
 
 
-def samples(paths, speed=SPEED, spacing=GAP, side=SIDE):
+def samples(paths, speed=SPEED, spacing=GAP, side=SIDE, char="木"):
     if not all(math.isfinite(v) and v > 0 for v in (speed, spacing, side)):
         raise ValueError("速度、補間間隔、用紙サイズは正の有限値で指定してください")
     strokes = []
@@ -36,12 +36,12 @@ def samples(paths, speed=SPEED, spacing=GAP, side=SIDE):
                 if math.hypot(u-points[-1]["x"], v-points[-1]["y"]) >= .0025:
                     points.append(dict(x=u, y=v, t=elapsed))
         strokes.append(points)
-    return dict(char="木", mode="full", legacy=False, strokes=strokes)
+    return dict(char=char, mode="full", legacy=False, strokes=strokes)
 
 
-def objective(handle):
+def objective(handle, char="木"):
     # Evaluate only the fixed-width path branch during search, then replay finalists.
-    source = samples(PROFILES["fitted"])
+    source = samples(GLYPHS[char], char=char)
     source["strokes"] = list(map(mouse_widths, source["strokes"]))
     ref = handle.evaluate("(render, data) => render(data).ref", source)
     box = np.array(ref["bounds"])
@@ -50,7 +50,7 @@ def objective(handle):
     mask[mask <= .08] = 0
 
     def evaluate(paths):
-        data = samples(paths)
+        data = samples(paths, char=char)
         if data["strokes"][-1][-1]["t"] > 8200:
             return 0
         data["strokes"] = list(map(mouse_widths, data["strokes"]))
@@ -60,24 +60,38 @@ def objective(handle):
         }""", data)
         pixels = np.frombuffer(base64.b64decode(encoded), dtype=np.uint8).reshape(128, 128)/255
         return geometry(mask, pixels, target, np.array(bounds), 0)*(1-wobble)
-    return evaluate
+    return evaluate, target
 
 
-def validate(handle, paths):
+def validate(handle, paths, char="木"):
     """Use unmodified full scores, ranking by worst case, then mean."""
-    results = [replay(handle, samples(paths, speed), True)["score"]
+    results = [replay(handle, samples(paths, speed, char=char), True)["score"]
                for speed in (180, SPEED, 280)]
     return min(results), sum(results)/len(results)
 
 
-def search(handle, seed, rounds, output, initial):
+def align(paths, bounds):
+    """Fit the control-point box to the glyph, allowing for round caps."""
+    points = np.concatenate(paths)
+    center = (points.max(axis=0) + points.min(axis=0))/2
+    span = np.ptp(points, axis=0)
+    desired = np.maximum(1, bounds*100/256 - 3.8)
+    scale = desired / np.maximum(span, 1)
+    scale[span < 1] = 1
+    return [((np.array(line)-center)*scale+50).round(2).tolist() for line in paths]
+
+
+def search(handle, seed, rounds, output, initial, char="木"):
     rng = random.Random(seed)
-    evaluate = objective(handle)
-    start = [[list(p) for p in line] for line in PROFILES[initial]]
+    evaluate, target = objective(handle, char)
+    base = PROFILES[initial] if char == "木" else GLYPHS[char]
+    start = [[list(p) for p in line] for line in base]
+    if char != "木":
+        start = align(start, target)
     best = evaluate(start)
     current = start
     output.parent.mkdir(parents=True, exist_ok=True)
-    finalists = [start]
+    finalists = [start] if char == "木" else [base, start]
     for i in range(rounds):
         candidate = [[p.copy() for p in line] for line in current]
         line = rng.choice(candidate)
@@ -99,7 +113,7 @@ def search(handle, seed, rounds, output, initial):
             finalists.append(current)
     if current != finalists[-1]:
         finalists.append(current)
-    winner = max(finalists, key=lambda paths: validate(handle, paths))
+    winner = max(finalists, key=lambda paths: validate(handle, paths, char))
     output.write_text(json.dumps(winner, ensure_ascii=False)+"\n", encoding="utf8")
     return winner
 
@@ -108,10 +122,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("font", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--char", choices=GLYPHS, default="木")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--rounds", type=int, default=1200)
-    parser.add_argument("--initial", choices=PROFILES, default="fitted")
+    parser.add_argument("--initial", choices=PROFILES, help="木の初期経路（既定は fitted）")
     args = parser.parse_args()
+    if args.char != "木" and args.initial:
+        parser.error("--initial is only available for 木")
     if args.rounds < 1:
         parser.error("--rounds must be positive")
     if args.output.exists():
@@ -119,7 +136,8 @@ if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
         handle = renderer(browser, args.font)
-        paths = search(handle, args.seed, args.rounds, args.output, args.initial)
+        char = args.char
+        paths = search(handle, args.seed, args.rounds, args.output, args.initial or "fitted", char)
         for speed in (180, SPEED, 280):
-            print(speed, replay(handle, samples(paths, speed), True))
+            print(speed, replay(handle, samples(paths, speed, char=char), True))
         browser.close()
