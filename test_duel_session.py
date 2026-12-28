@@ -12,7 +12,7 @@ from duel_history import summary
 
 LOBBY = """<!doctype html><meta charset="utf-8">
 <button onclick="location.hash='duel'">全国対戦</button>
-<div>月間レート戦に参加</div>
+<label><input type="checkbox" checked>月間レート戦に参加</label>
 <button onclick="finish()">対戦相手を探す</button>
 <script>
 function finish() {
@@ -84,13 +84,17 @@ class SessionTest(unittest.TestCase):
                     }
                     const games =""")
                 ctx.route("**/*", lambda route: route.fulfill(content_type="text/html", body=html))
-                session(page, {}, root)
+                with patch("duel.version", side_effect=["v1", "v1", "v2", "v2", "v2"]):
+                    session(page, {}, root)
                 self.assertEqual(page.evaluate("localStorage.tries"), "2")
                 self.assertEqual(page.evaluate("localStorage.games"), "1")
                 page.evaluate("localStorage.fail = 'yes'")
-                with self.assertRaisesRegex(SystemExit, "通知が続く"):
+                with patch("duel.version", return_value="v2"), self.assertRaisesRegex(SystemExit, "再申込せず"):
                     session(page, {}, root)
-                self.assertEqual(page.evaluate("localStorage.tries"), "4")
+                self.assertEqual(page.evaluate("localStorage.tries"), "3")
+                with patch("duel.version", side_effect=["v2", "v2", "v3", "v3", "v3"]), self.assertRaisesRegex(SystemExit, "通知が続く"):
+                    session(page, {}, root)
+                self.assertEqual(page.evaluate("localStorage.tries"), "5")
                 self.assertEqual(page.evaluate("localStorage.games"), "1")
             finally:
                 ctx.close()

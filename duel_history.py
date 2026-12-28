@@ -25,7 +25,7 @@ def save(folder, report):
 
 
 def summary(report):
-    if not report.get("result") or report["result"] == "対戦中止":
+    if not report.get("rated", True) or not report.get("result") or report["result"] == "対戦中止":
         return None
     total = re.search(r"自分\s*([\d.]+)\s*対\s*相手\s*([\d.]+)", report.get("total", ""))
     rating = re.search(r"レート\s*(\d+)\s*→\s*(\d+)", report.get("rating", ""))

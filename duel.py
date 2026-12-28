@@ -93,7 +93,16 @@ def open_profile(pw, root, show):
         headless=not show, viewport={"width": 900, "height": 960}, locale="ja-JP")
 
 
-def lobby(page):
+def version(page):
+    return page.locator('script[src*="/bimoji/assets/index-"]').evaluate_all(
+        "els => els.map(e => new URL(e.src).pathname.split('/').pop()).join(',')")
+
+
+def rating_box(page):
+    return page.get_by_role("checkbox", name="月間レート戦に参加", exact=True)
+
+
+def lobby(page, rated=None):
     page.goto("about:blank")
     # Revalidate the application shell without deleting the player's browser data.
     def revalidate(route):
@@ -109,14 +118,23 @@ def lobby(page):
     page.get_by_text("月間レート戦に参加", exact=True).first.wait_for()
     page.get_by_text("自分のレートを確認中…").first.wait_for(state="hidden", timeout=15000)
     page.get_by_role("button", name=FIND, exact=True).wait_for()
+    box = rating_box(page)
+    if rated is not None:
+        box.set_checked(rated)
+    mode = "月間レート戦" if box.is_checked() else "練習対戦"
     rules = re.search(r"1字\s*\d+秒", page.locator("body").inner_text())
-    print("全国対戦画面を読み込みました", rules[0] if rules else "制限時間は画面で確認してください", flush=True)
+    print("全国対戦", mode, rules[0] if rules else "時間不明",
+          "配信版", version(page) or "不明", flush=True)
 
 
-def enter_match(page, rows, report):
+def enter_match(page, rows, report, rated):
     for attempt in range(2):
         if page.url != DUEL or report["rounds"]:
             raise SystemExit("対戦の状態を確認できないため再申込を停止しました")
+        if rating_box(page).is_checked() != rated:
+            raise SystemExit("画面の対戦モードが指定と異なるため申し込みません")
+        build = version(page)
+        report.setdefault("builds", []).append(build)
         try:
             if page.get_by_text(RULE_CHANGE).first.is_visible():
                 raise RulesChanged
@@ -127,9 +145,14 @@ def enter_match(page, rows, report):
             if attempt or report["rounds"] or page.locator(".brush-clock").is_visible():
                 report["error"] = "対戦ルールの更新通知が続くため停止しました。時間を置いて再実行してください。"
                 raise SystemExit(report["error"]) from None
-            print("対戦ルール変更の通知を検出。ページを更新して1回だけ再試行します。", flush=True)
+            print("対戦ルール変更の通知を検出。配信版を再確認します。", flush=True)
             report["rule_refresh"] = True
-            lobby(page)
+            lobby(page, rated)
+            refreshed = version(page)
+            if not build or not refreshed or build == refreshed:
+                report["error"] = "新しい配信版を確認できません。再申込せず停止します。"
+                raise SystemExit(report["error"])
+            print("配信版が更新されたため1回だけ再試行します。", flush=True)
 
 
 def set_name(page, name):
@@ -144,9 +167,9 @@ def set_name(page, name):
     page.get_by_text("名前を保存しました。", exact=True).wait_for(timeout=15000)
 
 
-def session(page, rows, root, *, series=False, show=False, name=None):
+def session(page, rows, root, *, series=False, show=False, name=None, rated=True):
     page.set_default_timeout(8000)
-    lobby(page)
+    lobby(page, rated)
     if show:
         page.bring_to_front()
         input("全国対戦画面を確認し、端末で Enter を押すと1試合開始します。中止は Ctrl+C ")
@@ -154,9 +177,9 @@ def session(page, rows, root, *, series=False, show=False, name=None):
         if page.url != DUEL:
             raise SystemExit("全国対戦画面から移動したため停止しました")
         folder = new_match(root)
-        report = dict(start=datetime.now().astimezone().isoformat(), rounds=[])
+        report = dict(start=datetime.now().astimezone().isoformat(), rated=rated, rounds=[])
         try:
-            if not enter_match(page, rows, report):
+            if not enter_match(page, rows, report, rated):
                 raise SystemExit("試合結果を確認できませんでした。再申込は行いません")
             print(report["result"], report["total"], report["rating"])
             save(folder, report)
@@ -177,7 +200,7 @@ def session(page, rows, root, *, series=False, show=False, name=None):
             return
         if input("次のレート戦に参加しますか？ y で参加、Enter で終了 ").strip().lower() != "y":
             return
-        lobby(page)
+        lobby(page, rated)
 
 
 def main():
@@ -185,6 +208,7 @@ def main():
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--rated-once", action="store_true", help="月間レート戦に1回参加")
     modes.add_argument("--series", action="store_true", help="ブラウザを表示し毎試合後に再戦を選択")
+    modes.add_argument("--practice-once", action="store_true", help="レートに影響しない練習対戦を1回")
     modes.add_argument("--check", action="store_true", help="全国対戦画面の更新と確認のみ。申込なし")
     modes.add_argument("--stats", action="store_true", help="戦績を表示しCSVを再出力")
     parser.add_argument("--name", help="試合終了後に保存する月間ランキング名")
@@ -195,9 +219,12 @@ def main():
     if args.stats:
         history(root)
         return
+    if args.name and args.practice_once:
+        parser.error("練習対戦は月間ランキング名を変更しません")
     if args.name and len(args.name.encode("utf-16-le")) > 20:
         parser.error("ランキング名は10文字以内")
-    print("TOP100入賞歴は匿名でも無期限公開・取消不可。試合中の退出は負けになります。")
+    if args.rated_once or args.series:
+        print("TOP100入賞歴は匿名でも無期限公開・取消不可。試合中の退出は負けになります。")
     show = args.show or args.series
     rows = load()
     with sync_playwright() as pw:
@@ -210,7 +237,8 @@ def main():
                     raise SystemExit("対戦ルール変更の通知が表示されています")
                 print("対戦申込は行っていません")
                 return
-            session(page, rows, root, series=args.series, show=show, name=args.name)
+            session(page, rows, root, series=args.series, show=show, name=args.name,
+                    rated=not args.practice_once)
         finally:
             context.close()
 
