@@ -2,6 +2,7 @@
 import argparse
 import json
 import shutil
+from functools import partial
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -46,12 +47,18 @@ def optimize(handle, row, rounds=40):
     return best
 
 
-def refine_97(handle, row, rounds=40):
-    """Work on the 96-point band without touching scores already at the goal."""
-    if not 96 <= row["score"] < 97:
+def refine_97(handle, row, rounds=40, *, band=96):
+    """Refine one score band, using the original prediction for selection."""
+    if not band <= row["score"] < band+1:
         return row
     best = search(handle, row, row["paths"], rounds, fine=True)
-    return retry_97(handle, row, best, rounds)
+    best = retry_97(handle, row, best, rounds)
+    if band == 95 and 96.8 <= best["score"] < 97:
+        # Revisit the original sequence of moves on the newly improved path.
+        trial = search(handle, row, best["paths"], rounds, fine=True)
+        if trial["score"] > best["score"]:
+            return trial
+    return best
 
 
 def retry_97(handle, row, best, rounds):
@@ -67,16 +74,19 @@ def main():
     parser.add_argument("font", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--catalog", type=Path, default=CATALOG)
-    parser.add_argument("--fine-97", action="store_true", help="96点台の経路を97点以上に向けて微調整")
+    parser.add_argument("--fine-97", action="store_true", help="97点以上に向けて微調整")
+    parser.add_argument("--band", type=int, choices=(95, 96), help="--fine-97 の対象点数帯（既定は96点台）")
     parser.add_argument("--rounds", type=int, default=40)
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--shards", type=int, default=1)
     args = parser.parse_args()
     if not 0 <= args.shard < args.shards or args.rounds < 1:
         parser.error("invalid shard or rounds")
+    if args.band is not None and not args.fine_97:
+        parser.error("--band は --fine-97 と併用してください")
     check_font(args.font)
     rows = load(args.catalog)
-    improve = refine_97 if args.fine_97 else optimize
+    improve = partial(refine_97, band=args.band or 96) if args.fine_97 else optimize
     with sync_playwright() as pw, args.output.open("x", encoding="utf8") as out:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
         handle = renderer(browser, args.font)

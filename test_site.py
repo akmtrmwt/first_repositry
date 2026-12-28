@@ -65,6 +65,29 @@ class SiteTest(unittest.TestCase):
                 refine_97(handle, row)
                 search.assert_called_with(handle, row, row["paths"], 40, fine=True)
 
+    def test_refine_only_95_band(self):
+        handle = Mock()
+        with patch("optimize_site.search", return_value=dict(score=97)) as search:
+            for score in (94.99, 96, 96.99, 97):
+                row = dict(score=score)
+                self.assertIs(refine_97(handle, row, band=95), row)
+            search.assert_not_called()
+            for score in (95, 95.99):
+                row = dict(score=score, paths=[])
+                refine_97(handle, row, band=95)
+                search.assert_called_with(handle, row, row["paths"], 40, fine=True)
+
+    def test_95_near_goal(self):
+        row = dict(score=95.3, paths=["original"])
+        handle = Mock()
+        for score, calls in ((96.79, 2), (96.8, 3), (96.99, 3), (97, 2)):
+            second = dict(score=score, paths=["second"])
+            with patch("optimize_site.search", side_effect=[row, second, row]) as search:
+                self.assertIs(refine_97(handle, row, band=95), second)
+                self.assertEqual(search.call_count, calls)
+                if calls == 3:
+                    search.assert_called_with(handle, row, second["paths"], 40, fine=True)
+
     def test_retry_uses_best_paths_and_original_budget(self):
         row = dict(score=96.1, paths=["original"])
         first = dict(score=96.8, paths=["improved"])
@@ -137,7 +160,7 @@ class SiteTest(unittest.TestCase):
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
             output = Path(folder)/"subset.jsonl"
             handle = renderer(browser, font)
-            build(handle, "字一", output)
+            build(handle, "字一宙", output)
             expected = [89.20, 83.48, 80.98, 95.39, 79.46, 88.37, 90.29, 79.86, 94.81, 96.27]
             baseline = json.loads((ROOT/"fixtures/duel-baseline.json").read_text(encoding="utf8"))
             for char, points in zip("敵乳将略辛営電興矢判", expected, strict=True):
@@ -146,5 +169,6 @@ class SiteTest(unittest.TestCase):
             saved = load()
             for row in map(json.loads, output.read_text().splitlines()):
                 initial = optimize(handle, row)
-                self.assertEqual(refine_97(handle, initial), saved[row["char"]])
+                previous = refine_97(handle, initial)
+                self.assertEqual(refine_97(handle, previous, band=95), saved[row["char"]])
             browser.close()
