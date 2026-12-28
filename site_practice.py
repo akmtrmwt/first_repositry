@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright
 
 from benchmark_ki import practice_page, run
 from local_score import renderer
-from site_catalog import check_font, load
+from site_catalog import check_font, duel_catalog, load
 
 
 def practice(font, rows, chars, save=None, show=False):
@@ -38,7 +38,7 @@ if __name__ == "__main__":
     parser.add_argument("--show", action="store_true")
     args = parser.parse_args()
     try:
-        for result in practice(args.font, load(), args.chars, args.save, args.show):
+        for result in practice(args.font, load(duel_catalog()), args.chars, args.save, args.show):
             print(json.dumps(result, ensure_ascii=False), flush=True)
     except (ValueError, OSError) as error:
         parser.error(str(error))

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -9,6 +10,7 @@ ROOT = Path(__file__).resolve().parent
 CHARS = (ROOT/"profiles/site-chars.txt").read_text(encoding="utf8").strip()
 HASH = "b1ff3f970ca9b82329a39329781c90baf7a57268c73331b3ba3fb564b6f9dce0"
 CATALOG = ROOT/"profiles/site.jsonl"
+WINDOWS_CATALOG = ROOT/"profiles/site-windows.jsonl"
 TIMED_WIDTH = .029
 
 
@@ -52,6 +54,11 @@ def load(path=CATALOG):
     return rows
 
 
+def duel_catalog():
+    """Use the platform-specific predictions for play and current-route audits."""
+    return WINDOWS_CATALOG if sys.platform == "win32" else CATALOG
+
+
 def lookup(char):
     if len(char) != 1 or char not in CHARS:
         raise ValueError("配布フォントにない文字です")
@@ -60,4 +67,4 @@ def lookup(char):
 
 @lru_cache(maxsize=1)
 def _catalog():
-    return load()
+    return load(duel_catalog())

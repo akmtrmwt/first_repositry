@@ -121,7 +121,14 @@ python draw.py 木 --profile fitted --speed 225 --spacing 7 --show
 初期経路の各座標を用紙幅の±0.75%以内で調整します。得点そのものを予測するモデルではありません。
 初期経路は「木」専用であり、他の文字に対する自動経路生成は含みません。
 
-## Windowsのお手本で全字を再採点・最適化
+## 対戦時の描画経路
+
+Windows の `duel.py` は [Windows向け経路](profiles/site-windows.jsonl) を自動選択します。
+通常は `git pull origin work` で更新するだけです。起動時に読み込んだファイル名を表示します。
+[Windowsでの予測得点一覧](docs/windows-scores.csv) の before と after は同じWindowsのお手本で採点した最適化前後の値です。
+ほかのOSでは従来の `profiles/site.jsonl` を使います。`audit_duel.py --current` も同じ基準です。
+
+## Windowsのお手本で全字を再採点・最適化（任意）
 
 対戦に使うWindowsのPowerShellで、リポジトリ直下から実行します。
 
@@ -141,4 +148,4 @@ python windows_routes.py
 - 過去の「浅」診断ZIPだけで検証する場合は `python windows_routes.py --asai-only --refs runs/asai-日時.zip` で実ファイル名を指定します。
 
 対戦時は `python duel.py --practice-once --show --catalog runs/windows/site.jsonl` のように指定します。
-`--catalog` 省略時は従来の `profiles/site.jsonl` を使います。
+`--catalog` 指定時はOSによる自動選択より指定ファイルを優先します。

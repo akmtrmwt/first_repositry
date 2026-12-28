@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from duel_history import data_dir
-from site_catalog import ROOT, load, route_id
+from site_catalog import ROOT, duel_catalog, load, route_id
 
 
 def compare(report, baseline, current=None):
@@ -55,10 +55,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="*", type=Path, help="result.json（省略時は全履歴）")
     parser.add_argument("--current", action="store_true", help="現在の描画経路と一致する記録のみ")
+    parser.add_argument("--catalog", type=Path, help="--current の比較対象")
     parser.add_argument("--rated-only", action="store_true", help="レート戦と記録された試合のみ")
     parser.add_argument("--csv", type=Path, help="照合結果を新規CSVに保存")
     args = parser.parse_args()
-    current = load() if args.current else None
+    if args.catalog and not args.current:
+        parser.error("--catalog は --current と併用してください")
+    current = load(args.catalog or duel_catalog()) if args.current else None
     paths = args.files or sorted((data_dir()/"matches").glob("*/result.json"))
     baseline = json.loads((ROOT/"profiles/site-baseline.json").read_text(encoding="utf8"))
     errors = []

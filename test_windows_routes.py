@@ -37,3 +37,22 @@ class WindowsRoutesTests(unittest.TestCase):
         search.assert_called_once_with(pinned, result)
         pinned.dispose.assert_called_once()
         self.assertEqual(row["score"], 99)
+
+
+class DuelCatalogTests(unittest.TestCase):
+    def test_defaults_and_windows_routes(self):
+        import site_catalog as catalog
+        from site_routes import estimate
+
+        with patch.object(catalog.sys, "platform", "linux"):
+            self.assertEqual(catalog.duel_catalog(), catalog.CATALOG)
+        with patch.object(catalog.sys, "platform", "win32"):
+            self.assertEqual(catalog.duel_catalog(), catalog.WINDOWS_CATALOG)
+            rows = catalog.load(catalog.duel_catalog())
+        self.assertEqual("".join(rows), w.CHARS)
+        for char, row in rows.items():
+            speed, seconds = estimate(row["paths"])
+            self.assertEqual(speed, row["speed"], char)
+            self.assertEqual(round(seconds, 3), row["seconds"], char)
+            self.assertLessEqual(seconds, 7.3, char)
+            self.assertGreaterEqual(row["score"], 97, char)

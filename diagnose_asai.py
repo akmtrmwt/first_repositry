@@ -19,7 +19,7 @@ from playwright.sync_api import sync_playwright
 from benchmark_ki import practice_page, run
 from local_score import mouse_widths, renderer, score
 from optimize_ki import samples
-from site_catalog import HASH, ROOT, TIMED_WIDTH, check_font, load, route_id, validate
+from site_catalog import HASH, ROOT, TIMED_WIDTH, check_font, duel_catalog, load, route_id, validate
 from skeleton import component_count, thin
 
 FIXTURE = ROOT / "fixtures/asai-linux.json.gz"
@@ -96,7 +96,7 @@ def baseline():
 def experiment(browser, font, output, repeats):
     fixture = baseline()
     old, cloud = fixture["row"], fixture["images"]
-    current = load()["浅"]
+    current = load(duel_catalog())["浅"]
     handle = renderer(browser, font)
     page = practice_page(browser)
     info = dict(os=platform.system(), release=platform.release(), python=platform.python_version(),

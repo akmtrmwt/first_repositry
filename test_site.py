@@ -16,7 +16,7 @@ from fold_routes import alternatives, fold, improve
 from local_score import mouse_widths, renderer, replay
 from optimize_site import SEARCH, optimize, refine_97
 from refine_low import improve as improve_low, merge, subdivide, target97
-from site_catalog import ROOT, CHARS, TIMED_WIDTH, check_font, load, route_id, validate
+from site_catalog import ROOT, CHARS, TIMED_WIDTH, check_font, duel_catalog, load, route_id, validate
 from site_routes import build, estimate, measure, trace
 
 
@@ -242,7 +242,7 @@ class SiteTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             trajectory("鬱", 1, 0, 0, profile="site")
         paths = trajectory("字", 1, 0, 0, profile="site")
-        self.assertEqual(len(paths), load()["字"]["lines"])
+        self.assertEqual(len(paths), load(duel_catalog())["字"]["lines"])
         self.assertTrue(all(0 < v < 1 for line in paths for point in line for v in point))
 
     def test_graph(self):
