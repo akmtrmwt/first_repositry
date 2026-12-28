@@ -21,11 +21,15 @@ Windows では起動時の「対戦用の描画経路」の末尾が `site-windo
 `audit_duel.py --current` でも同じ選択を行う。ほかの環境で Windows の経路を照合する場合は `--current --catalog profiles/site-windows.jsonl` を指定する。
 
 [得点一覧](windows-scores.csv) は Windows Chromium 161.0.8219.4 の配布フォントのお手本と、Linux Chromium の描画を組み合わせたローカル予測。
-[マウス再生](windows-replay.csv) も同じお手本とオフラインのブラウザで測定した。実サイトの更新やブラウザの描画条件で結果は変わり得る。
+[98点版のマウス再生](windows-replay.csv) も同じお手本とオフラインのブラウザで測定した。実サイトの更新やブラウザの描画条件で結果は変わり得る。
+
+### Windows版の99点目標（途中経過）
+
+[得点一覧](windows-scores.csv) の before は98点版（`cc0770d`）、after は採用経路の予測値。135字を改善し、6字が99点以上に到達した。速度は285px/秒のまま。未探索の文字は98点版の経路を維持する。
 
 ### Windows版の98点目標
 
-[得点一覧](windows-scores.csv) の before は `bde09b9` のWindows経路、after は今回の経路。配布フォントの全1,068字を対象とする。
+98点版は `cc0770d`、比較元は `bde09b9`。配布フォントの全1,068字を対象とする。
 
 | Windows予測 | 前回 | 今回 |
 |---|---:|---:|
