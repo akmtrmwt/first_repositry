@@ -107,9 +107,16 @@ PROFILES = {
 }
 
 
+TA_PROFILES = json.loads((LOCAL.parent / "profiles/ta.json").read_text(encoding="utf8"))
+
+
 def trajectory(char, scale, dx, dy, sweep=0, profile="base"):
     glyph = GLYPHS[char]
-    if profile == "optimized" and char != "木":
+    if profile == "ta":
+        if char != "田":
+            raise ValueError("ta は田専用です")
+        glyph = TA_PROFILES["double"]["paths"]
+    elif profile == "optimized" and char != "木":
         for filename in ("others.json", "complex.json"):
             profiles = json.loads((LOCAL.parent / "profiles" / filename).read_text(encoding="utf8"))
             if char in profiles:
@@ -141,7 +148,8 @@ def trajectory(char, scale, dx, dy, sweep=0, profile="base"):
 
 
 def draw(page, paper, strokes, spacing, speed=0, taper=False):
-    if speed < 0 or not math.isfinite(speed):
+    speeds = speed if isinstance(speed, list) else [speed]*len(strokes)
+    if len(speeds) != len(strokes) or any(v < 0 or not math.isfinite(v) for v in speeds):
         raise ValueError("速度は0以上の有限値を指定してください")
     paper.scroll_into_view_if_needed(timeout=5000)
     box = paper.bounding_box()
@@ -149,6 +157,7 @@ def draw(page, paper, strokes, spacing, speed=0, taper=False):
         raise ValueError("描画欄または補間間隔を確認してください")
     mouse = page.mouse
     for index, stroke in enumerate(strokes):
+        speed = speeds[index]
         start, *rest = [(box["x"] + u * box["width"], box["y"] + v * box["height"])
                         for u, v in stroke]
         mouse.move(*start)
@@ -199,14 +208,16 @@ def main():
     parser.add_argument("char", choices=GLYPHS, nargs="?", default="日")
     for name, default in dict(scale=1, dx=0, dy=0, spacing=None, speed=None, sweep=0).items():
         parser.add_argument("--" + name, type=float, default=default)
-    parser.add_argument("--profile", choices=["base", *PROFILES], default="base")
+    parser.add_argument("--profile", choices=["base", "ta", *PROFILES], default="base")
     parser.add_argument("--practice", action="store_true", help="サイトを開き、手動で採点欄を指定")
     parser.add_argument("--show", action="store_true")
     args = parser.parse_args()
     if args.spacing is None:
-        args.spacing = 7 if args.profile == "optimized" else 4
+        args.spacing = 7 if args.profile in ("optimized", "ta") else 4
     if args.speed is None:
         args.speed = 225 if args.profile == "optimized" else 0
+        if args.profile == "ta":
+            args.speed = TA_PROFILES["double"]["speeds"]
     strokes = trajectory(args.char, args.scale, args.dx, args.dy, args.sweep, args.profile)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"),
@@ -227,7 +238,7 @@ def main():
             paper = page.locator("canvas").nth(int(index))
         else:
             paper = page.locator("canvas")
-        if args.profile == "optimized" and not args.practice:
+        if args.profile in ("optimized", "ta") and not args.practice:
             paper.evaluate("canvas => canvas.style.width = '344px'")
         draw(page, paper, strokes, args.spacing, args.speed, args.profile == "brush")
         if not args.practice:

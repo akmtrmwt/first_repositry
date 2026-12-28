@@ -12,7 +12,7 @@ from local_score import renderer, replay
 from optimize_ki import GAP, SIDE, SPEED
 
 
-def run(page, handle, paths, speed, save=None, char="木"):
+def run(page, handle, paths, speed, save=None, char="木", details=False):
     page.get_by_role("button").click()
     paper = page.locator("canvas")
     page.evaluate("window.lines = []")
@@ -26,7 +26,7 @@ def run(page, handle, paths, speed, save=None, char="木"):
     data = dict(mode="full", legacy=False, char=char, strokes=strokes)
     if save:
         save.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
-    result = replay(handle, data, rebuild=True)
+    result = replay(handle, data, rebuild=True, details=details)
     return dict(speed=speed, seconds=round(seconds, 3), points=sum(map(len, strokes)), **result)
 
 
@@ -35,7 +35,9 @@ def main():
     parser.add_argument("font", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--save", type=Path, help="保存するローカル入力記録のフォルダ")
-    parser.add_argument("--batch", action="store_true", help="文字別の軌跡を初期値と比較")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--ta", action="store_true", help="田の中心線・速度・探索結果を比較")
+    group.add_argument("--batch", action="store_true", help="文字別の軌跡を初期値と比較")
     args = parser.parse_args()
     if args.save:
         args.save.mkdir(exist_ok=True, parents=True)
@@ -57,6 +59,13 @@ def main():
             paper.addEventListener('pointerdown', e => {window.lines.push([]);record(e)});
             paper.addEventListener('pointermove', e => {if (e.buttons & 1) record(e)});
         }""", SIDE)
+        if args.ta:
+            for name, stage in paths.items():
+                save = args.save / f"ta-{Path(name).name}.json" if args.save else None
+                result = run(page, handle, stage["paths"], stage["speeds"], save, "田", True)
+                print(json.dumps(dict(profile=name, **result)), flush=True)
+            browser.close()
+            return
         if args.batch:
             cases = [(char, SPEED, GLYPHS[char], route) for char, route in paths.items()]
         else:

@@ -67,7 +67,7 @@ def placement(shape, offset, ratio):
     return rounded(shape/(1+position_loss**2)/(1+size_loss**2))
 
 
-def score(images):
+def score(images, *, details=False):
     def mask(field):
         pixels = np.array(images[field]["pixels"]).reshape(128, 128)/255
         return np.where(pixels > .08, pixels, 0).astype(np.float32).astype(float)
@@ -98,9 +98,12 @@ def score(images):
     shape = geometry(ref, path, target, np.array(images["path"]["bounds"]), area)
     raw = math.floor(shape*(1-images["wobble"])*penalty*min(1, ratio/.3)*10000)
     cents = min(9995, raw, ink_cap(a, b, fine, ink, coverage, shape))
-    return dict(score=placement(cents, offset, scale)/100, recall=rounded(100*recall),
+    result = dict(score=placement(cents, offset, scale)/100, recall=rounded(100*recall),
                 precision=rounded(100*precision), ink=rounded(100*ratio),
                 size=rounded(100*scale), offset=rounded(100*math.hypot(*offset)))
+    if details:
+        result.update(area=float(area), geometry=float(shape))
+    return result
 
 
 def renderer(browser, font):
@@ -135,7 +138,7 @@ def mouse_widths(stroke, base=.033):
     return result
 
 
-def replay(handle, received, rebuild=False):
+def replay(handle, received, rebuild=False, *, details=False):
     if received.get("legacy") or received.get("mode") != "full":
         raise ValueError("現行の個人戦の記録のみ対応")
     if not any(received["strokes"]):
@@ -144,7 +147,7 @@ def replay(handle, received, rebuild=False):
         if received["char"] not in GLYPHS:
             raise ValueError("この文字のマウス線幅は未対応です")
         received = dict(received, strokes=[mouse_widths(s) for s in received["strokes"]])
-    return score(handle.evaluate("(render, input) => render(input)", received))
+    return score(handle.evaluate("(render, input) => render(input)", received), details=details)
 
 
 def main():
