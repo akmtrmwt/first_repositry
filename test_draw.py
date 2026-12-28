@@ -50,3 +50,16 @@ class DrawingTest(unittest.TestCase):
                                              recall=87, precision=94, ink=85))
         with self.assertRaises(ValueError):
             metrics(text[:-1])
+
+    def test_offline_guards(self):
+        from experiment import CASES, trial
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+            page = browser.new_page()
+            page.set_content("<p>「日」 にち ★ 現在 0画</p><canvas></canvas>")
+            with self.assertRaisesRegex(RuntimeError, "オフライン"):
+                trial(page, None, "base", CASES["base"])
+            page.context.set_offline(True)
+            with self.assertRaisesRegex(RuntimeError, "お題"):
+                trial(page, None, "base", CASES["base"])
+            browser.close()

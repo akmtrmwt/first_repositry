@@ -1,4 +1,5 @@
 """「木」の一変数比較。結果はネットワークを切った一時ブラウザ内で取得する。"""
+import argparse
 import csv
 import re
 import shutil
@@ -8,7 +9,7 @@ from pathlib import Path
 
 from draw import SITE, draw, sync_playwright, trajectory
 
-# CSS px/s, CSS px, 倍率, 右払い終点の下方向補正（用紙幅に対する %）
+# CSS px/s, CSS px, 倍率, 右払い終点の下方向補正（用紙高さに対する %）
 CASES = {
     "base": (140, 4, 1, 0),
     "slow": (70, 4, 1, 0),
@@ -39,7 +40,8 @@ def metrics(text):
 
 def trial(page, folder, name, settings):
     speed, spacing, scale, sweep = settings
-    page.get_by_text("「木」", exact=False).first.wait_for()
+    if page.evaluate("navigator.onLine"):
+        raise RuntimeError("オフライン試験専用です")
     paper = page.locator("canvas:visible")
     paper.wait_for()
     if not re.search(r'「木」\s*き\s*★+\s*現在\s*0画', page.locator("body").inner_text()):
@@ -50,6 +52,8 @@ def trial(page, folder, name, settings):
     elapsed = round(time.monotonic() - start, 2)
     page.get_by_text(re.compile(r"現在\s*4画")).first.wait_for()
     paper.screenshot(path=folder / f"{name}.png")
+    if page.evaluate("navigator.onLine"):
+        raise RuntimeError("通信が再開されたため採点を中止しました")
     page.get_by_role("button", name="採点する").click()
     page.get_by_text("インク量比", exact=True).wait_for()
     page.wait_for_timeout(1800)
@@ -59,7 +63,17 @@ def trial(page, folder, name, settings):
                 sweep=sweep, seconds=elapsed, **values)
 
 
+COMBINED = {
+    "combined": (140, 4, .97, 4),
+    "combined_fine": (140, 2, .97, 4),
+    "combined_slow": (70, 4, .97, 4),
+}
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--combined", action="store_true", help="縮小と払いを組み合わせて比較")
+    cases = COMBINED if parser.parse_args().combined else CASES
     folder = Path("runs") / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     folder.mkdir(parents=True)
     print(folder, flush=True)
@@ -74,7 +88,7 @@ def main():
         context.set_offline(True)
         context.route("**/*", lambda route: route.abort())
         with (folder / "trials.csv").open("x", newline="", encoding="utf-8") as f:
-            for i, (name, settings) in enumerate(CASES.items()):
+            for i, (name, settings) in enumerate(cases.items()):
                 if i:
                     page.get_by_role("button", name="もう一度書く").first.click()
                 row = trial(page, folder, name, settings)
