@@ -13,8 +13,9 @@ from audit_duel import compare
 from draw import trajectory
 from fold_routes import alternatives, fold, improve
 from local_score import mouse_widths, renderer, replay
-from optimize_site import optimize, refine_97
-from site_catalog import ROOT, CHARS, TIMED_WIDTH, check_font, load, validate
+from optimize_site import SEARCH, optimize, refine_97
+from refine_low import improve as improve_low, merge
+from site_catalog import ROOT, CHARS, TIMED_WIDTH, check_font, load, route_id, validate
 from site_routes import build, estimate, measure, trace
 
 
@@ -42,6 +43,46 @@ class SiteTest(unittest.TestCase):
 
         report["rounds"][0]["predicted"] = 95.2
         self.assertEqual(next(compare(report, {"敵": 89.2}))[-1], -6)
+
+    def test_current_route_audit(self):
+        row = dict(paths=[[[1, 2], [3, 4]]], speed=285, score=97.5)
+        entry = dict(index=1, char="首", predicted=90.55, status="clicked")
+        report = dict(rounds=[entry], scores=["1字目「首」 自分 97.50点"])
+        current = {"首": row}
+        self.assertEqual(list(compare(report, {}, current)), [])
+        entry["route_id"] = route_id(row)
+        self.assertEqual(next(compare(report, {}, current))[-1], 0)
+        for change in (dict(speed=286), dict(paths=[[[1, 2], [4, 4]]])):
+            self.assertEqual(list(compare(report, {}, {"首": dict(row, **change)})), [])
+
+    def test_low_shard_guards(self):
+        rows = load()
+        low = dict(rows["首"], score=95)
+        original = {"首": low, "木": rows["木"]}
+        with tempfile.TemporaryDirectory() as folder:
+            shard = Path(folder)/"low.jsonl"
+            shard.write_text(json.dumps(low), encoding="utf8")
+            self.assertEqual(merge(original, [shard]), original)
+            with self.assertRaises(ValueError):
+                merge(original, [shard, shard])
+            with self.assertRaises(ValueError):
+                merge(original, [])
+            for invalid in [dict(low, score=94), rows["木"]]:
+                shard.write_text(json.dumps(invalid), encoding="utf8")
+                with self.assertRaises(ValueError):
+                    merge(original, [shard])
+
+    def test_low_final_scoring(self):
+        row = dict(char="首", paths=[[[10, 10], [20, 10]]], speed=285, score=95)
+        handle = Mock()
+        handle.evaluate.return_value = [[[10, 10], [21, 10]]]
+        with patch("refine_low.measure", return_value=dict(score=94)):
+            self.assertIs(improve_low(handle, row), row)
+        self.assertTrue(handle.evaluate.call_args.args[1]["timed"])
+        handle.evaluate.return_value = [[[1, 1], [99, 99]]]*6
+        with patch("refine_low.measure") as measure_mock:
+            self.assertIs(improve_low(handle, row), row)
+            measure_mock.assert_not_called()
 
     def test_search_threshold(self):
         row = load()["一"]
@@ -217,6 +258,11 @@ class SiteTest(unittest.TestCase):
                 previous = refine_97(handle, initial)
                 refined = refine_97(handle, previous, band=95)
                 self.assertEqual(improve(handle, refined), saved[row["char"]])
+            for char in "首飲忠古在":
+                row = saved[char]
+                proxy = handle.evaluate(SEARCH, dict(char=char, paths=row["paths"],
+                                                     timed=True, inspect=True))
+                self.assertAlmostEqual(proxy, row["score"], delta=.02, msg=char)
             for char in "二三十":
                 row = saved[char]
                 report = {}

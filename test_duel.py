@@ -36,6 +36,7 @@ class DuelTest(unittest.TestCase):
             report = dict(rounds=[])
             self.assertTrue(play(page, rows, report, timeout=12))
             self.assertEqual("".join(r["char"] for r in report["rounds"]), "一十木田議")
+            self.assertTrue(all(r["route_id"] for r in report["rounds"]))
             self.assertTrue(all(r["predicted"] == 95.12 for r in report["rounds"]))
             self.assertEqual(report["result"], "完了")
             browser.close()

@@ -17,6 +17,12 @@ def check_font(font):
         raise ValueError("対象の配布フォント model-B2ELnnlW.woff2 と一致しません")
 
 
+def route_id(row):
+    """Identify the timed drawing inputs across catalog updates."""
+    data = [HASH, TIMED_WIDTH, 7, 344, row["speed"], row["paths"]]
+    return hashlib.sha256(json.dumps(data, separators=(",", ":")).encode()).hexdigest()[:20]
+
+
 def validate(row):
     paths = row["paths"]
     if len(row["char"]) != 1 or row["char"] not in CHARS:

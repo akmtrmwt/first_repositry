@@ -1,5 +1,7 @@
 # 95.00点以下の68字で何が減点されたか
 
+このページはコミット `3f031fb` 時点の調査記録。[再探索後の結果](site.md) と [改善前後の全68字](timed-refinement.csv) も参照。
+
 折り返し探索後の1,068字から、95点未満65字と95.00点の「久」「法」「活」を抽出。ローカルの Chromium で保存経路を描画し直し、全68字の予測点が保存値と一致した。平均93.92点。公式対戦での実測ではない。
 
 [文字別の減点内訳](low-scores.csv) · [全字の得点・時間](site-scores.csv) · [折り返し探索の条件](site.md)
@@ -43,10 +45,10 @@
 
 ## 減点内訳の再計算
 
-配布フォントをローカルに用意し、未使用の出力ファイル名を指定する。
+コミット `3f031fb` の `profiles/site.jsonl` を `runs/before-timed.jsonl` に保存し、配布フォントをローカルに用意する。未使用の出力ファイル名を指定する。
 
 ```bash
-python diagnose_site.py "$BIMOJI_FONT" runs/low-scores.csv --limit 95
+python diagnose_site.py "$BIMOJI_FONT" runs/low-scores.csv --catalog runs/before-timed.jsonl --limit 95
 ```
 
 `branch=layout` の行では、各 `_loss` 列を合計すると丸め誤差を除いて100点と予測点の差になる。ただし `worst_cell_loss` は線の量と向きの差の内数なので除く。`worst_row` と `worst_col` は左上を1行1列として数える。大きさの減点は中心に置いた場合の値、その後の差を位置の減点とした。

@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -17,9 +17,13 @@
         rules[0][code] = !(s && e && (n || w));
         rules[1][code] = !(n && w && (e || s));
     }
-    function groups(mask) {
+    function groups(mask, radius=2) {
         const left = mask.slice(), queue = new Int32Array(size);
         const near = [...offsets,2,-2,256,-256];
+        if (radius===3) {
+            for (let y=-3;y<=3;y++) for (let x=-3;x<=3;x++)
+                if (x*x+y*y>4 && x*x+y*y<=9) near.push(128*y+x);
+        }
         const result = [];
         for (let i=0;i<size;i++) {
             if (!left[i]) continue;
@@ -38,6 +42,43 @@
         return result;
     }
     const ratio = (box,k)=>Math.max(.14,box[k]/Math.max(...box));
+    function crossings(pixels) {
+        const counts=new Int32Array(16);
+        // The normalized raster has a blank margin on every edge.
+        for (let i=128;i<size;i++) if (pixels[i]>=102) {
+            if (pixels[i-128]<102) counts[(i%128)>>4]++;
+            if (pixels[i-1]<102) counts[8+(i>>11)]++;
+        }
+        return counts;
+    }
+    function addBar(bars,x,y) {
+        const h=y+.06*x;
+        for (const b of bars) if (Math.abs(b.h-h)<6) {
+            b.h+=(h-b.h)/(++b.n);
+            b.left=Math.min(b.left,x);
+            b.right=Math.max(b.right,x);
+            return;
+        }
+        bars.push({h,n:1,left:x,right:x});
+    }
+    function barPenalty(a,b) {
+        function nearest(line,others) {
+            let d=10, best;
+            for (const other of others) {
+                const distance=Math.abs(line.h-other.h);
+                if (distance<d) {d=distance; best=other;}
+            }
+            return best;
+        }
+        let penalty=0;
+        for (let i=1;i<a.length;i++) {
+            const x=a[i-1], y=a[i], p=nearest(x,b), q=nearest(y,b);
+            if (!p || !q || nearest(p,a)!==x || nearest(q,a)!==y) continue;
+            const d=x.width-y.width, e=p.width-q.width;
+            if (d*e<0) penalty=Math.max(penalty,.025*(Math.min(Math.abs(d),Math.abs(e))-4));
+        }
+        return Math.min(.28,penalty);
+    }
     function features(image) {
         const mask = new Uint8Array(size), active = [], removed = [];
         for (let i=0;i<size;i++) if (image.pixels[i]>=115) {
@@ -45,6 +86,8 @@
             active.push(i);
         }
         const parts = groups(mask);
+        const persistent=timed && image!==ref && parts.length>target.parts.length
+            ? Math.max(0,groups(mask,3).length-target.parts.length) : 0;
         let before;
         do {
             before=active.length;
@@ -64,6 +107,7 @@
         const stretch = [0,1].map(k=>Math.max(1/1.28,Math.min(1.28,
             ratio(ref.bounds,k)/ratio(image.bounds,k))));
         const grid = new Float64Array(48);
+        const bars=[];
         let length=0;
         for (const p of active) {
             let xx=0,yy=0,xy=0;
@@ -73,6 +117,7 @@
             const sum=Math.max(1,xx+yy), u=(xx-yy)/sum, v=2*xy/sum;
             const weight=(1+.28*v*v)*Math.min(1,140/sum);
             length+=weight;
+            if (timed && u>=.6) addBar(bars,((p%128)-64)*stretch[0],((p>>7)-64)*stretch[1]);
             const x=((p%128)-64)*stretch[0]/26+1.5, y=((p>>7)-64)*stretch[1]/26+1.5;
             for (let j=Math.max(0,Math.floor(y));j<4 && j<y+1;j++)
                 for (let i=Math.max(0,Math.floor(x));i<4 && i<x+1;i++) {
@@ -80,29 +125,65 @@
                     grid[k]+=w*u; grid[k+1]+=w*v; grid[k+2]+=w;
                 }
         }
-        return {parts, length, grid:grid.map(v=>v/length)};
+        for (const b of bars) b.width=b.right-b.left;
+        return {parts,length,grid:grid.map(v=>v/length),persistent,
+            counts:timed && crossings(image.pixels),
+            bars:bars.filter(b=>b.width>=30 && b.n>.45*b.width).sort((a,b)=>a.h-b.h || a.width-b.width)};
     }
     const target=features(ref);
     function samples(line) {
         const points=[{x:line[0][0]/100,y:line[0][1]/100}];
+        const brush=v=>.029*(1.22-.52*Math.min(1,v/.0028));
+        let velocity=0, dt=0;
+        if (timed) points[0].width=brush(.0005)*.94;
         for (let i=1;i<line.length;i++) {
             const [a,b]=line[i-1], dx=line[i][0]-a, dy=line[i][1]-b;
             const n=Math.max(1,Math.ceil(Math.hypot(dx,dy)*344/700));
             for (let j=1;j<=n;j++) {
                 const x=(a+dx*j/n)/100,y=(b+dy*j/n)/100,last=points.at(-1);
-                if (Math.hypot(x-last.x,y-last.y)>=.0025) points.push({x,y});
+                const distance=Math.hypot(x-last.x,y-last.y);
+                if (timed) dt+=Math.hypot(dx,dy)*3440/(285*n);
+                if (distance<.0025) continue;
+                const point={x,y};
+                if (timed) {
+                    velocity=.65*velocity+.35*distance/Math.max(1,dt);
+                    point.width=.45*last.width+.55*brush(velocity);
+                    dt=0;
+                }
+                points.push(point);
             }
         }
+        if (timed && points.length>=3) points.at(-1).width*=.8;
         return points;
     }
     function evaluate(lines) {
-        const {path,wobble}=render({char,strokes:lines.map(samples),pathOnly:true});
-        const {parts,length,grid}=features(path);
+        const {path,wobble,origin,bounds}=render({char,strokes:lines.map(samples),pathOnly:true,withBounds:timed});
+        const {parts,length,grid,bars,counts,persistent}=features(path);
         let loss=.8*Math.max(0,Math.abs(Math.log(length/target.length))-.11);
         for (let i=0;i<48;i+=3)
             loss+=.28*Math.abs(grid[i+2]-target.grid[i+2])+
                 .31*Math.hypot(grid[i]-target.grid[i],grid[i+1]-target.grid[i+1]);
         const extra=Math.max(0,parts.length-target.parts.length);
+        if (timed) {
+            let change=0, total=0;
+            for (let i=0;i<16;i++) {
+                change+=Math.abs(target.counts[i]-counts[i]);
+                total+=Math.max(target.counts[i],counts[i]);
+            }
+            const stretch=[0,1].map(k=>ratio(ref.bounds,k)/ratio(path.bounds,k));
+            const aspect=Math.abs(Math.log(stretch[0]/stretch[1]));
+            loss+=Math.max(0,change/Math.max(1,total)-.12)+barPenalty(target.bars,bars)
+                +.36*Math.max(0,aspect-.12);
+            const split=extra && Math.min(.14,.035*(extra+persistent),.6*Math.max(0,.45-loss));
+            const offset=origin.map((v,k)=>(v+bounds[k]/2-128)/256);
+            const distance=Math.hypot(...offset.map(v=>Math.round(v*512)))/512;
+            const scale=Math.hypot(...bounds)*Math.max(...ref.bounds)/(179.2*Math.hypot(...ref.bounds));
+            const quantized=(scale<1?Math.floor:Math.ceil)(scale*1000);
+            const positionLoss=Math.max(0,distance-.02)/.1;
+            const sizeLoss=Math.max(0,Math.abs(quantized-1000)/1000-.05)/.26;
+            const value=(1-loss-split)*(1-wobble)/(1+positionLoss**2)/(1+sizeLoss**2);
+            return {lines,parts,path,extra,value,offset,scale};
+        }
         return {lines,parts,path,extra,value:(1-loss)*(1-wobble)-.055*extra};
     }
     const round = v=>Math.round(v*100)/100;
@@ -113,7 +194,7 @@
         for (let i=1;i<parts.length;i++) for (let j=0;j<i;j++)
             for (const a of parts[i]) for (const b of parts[j]) {
                 const dx=(b%128)-(a%128), dy=(b>>7)-(a>>7), d=dx*dx+dy*dy;
-                if (d>=best || d>100) continue;
+                if (d>=best || d>(wide?324:100)) continue;
                 const mid=a+Math.round(dx/2)+128*Math.round(dy/2);
                 const cost=d+(255-ref.pixels[mid])*.12;
                 if (cost<best) {best=cost; pair=[a,b];}
@@ -124,6 +205,7 @@
             (path.origin[k]+path.bounds[k]/2+(v-63.5)*scale)*100/256)));
     }
     let best=evaluate(paths);
+    if (inspect) return best.value*100;
     // Compare folded alternatives on the same reference grid. Keep the original
     // as a benchmark, but refine only a route that actually contains a return.
     let focus=[];
@@ -149,9 +231,17 @@
         if (next.extra>=best.extra) break;
         best=next;
     }
-    let seed=char.codePointAt(0)+(fine?1000003:0)+(restart?7919:0);
+    let seed=char.codePointAt(0)+(fine?1000003:0)+(restart?7919:0)+(wide?35023:0);
     const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
     const base=best.lines;
+    if (timed) {
+        const {offset,scale}=best;
+        for (const factor of [1,1/scale,...[.96,.98,1.02,1.04].map(v=>v/scale)]) {
+            const moved=base.map(line=>line.map(p=>p.map((v,k)=>round(50+(v-50-100*offset[k])*factor))));
+            const next=evaluate(moved);
+            if (next.value>best.value) best=next;
+        }
+    }
     for (let step=0;step<rounds;step++) {
         let trial;
         if (!fine && step<4) {
@@ -161,7 +251,7 @@
             trial=best.lines.slice();
             const i=focus.length && step%3
                 ? focus[Math.floor(random()*focus.length)]
-                : Math.floor(random()*paths.length);
+                : Math.floor(random()*(wide?trial.length:paths.length));
             const line=trial[i]=trial[i].slice(), j=Math.floor(random()*line.length);
             const amplitude=fine ? [.35,.65,1,.5][step%4] : 1;
             const move=[random()*2-1,random()*2-1].map(d=>d*amplitude);

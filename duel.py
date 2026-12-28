@@ -10,7 +10,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwrig
 
 from draw import SITE, draw
 from duel_history import data_dir, history, new_match, save
-from site_catalog import load
+from site_catalog import load, route_id
 
 DUEL = SITE + "#duel"
 FIND = "対戦相手を探す"
@@ -58,6 +58,7 @@ def play(page, rows, report, timeout=180):
                 continue
             if "score" in row:
                 entry["predicted"] = row["score"]
+                entry["route_id"] = route_id(row)
             paper = page.locator('.brush-sheet[data-closed="false"] canvas')
             side = paper.bounding_box()["width"]
             paths = [[(x/100, y/100) for x, y in line] for line in row["paths"]]
