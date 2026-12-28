@@ -8,7 +8,7 @@ import numpy as np
 from playwright.sync_api import sync_playwright
 
 from local_score import mouse_widths, placement, renderer, replay, rounded
-from skeleton import geometry, thin
+from skeleton import component_count, fragmentation_loss, geometry, thin
 
 FILES = sorted((Path(__file__).parent / "fixtures/ki").glob("*.json"))
 
@@ -19,6 +19,24 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(placement(9750, (.01, .01), .95), 9750)
         self.assertEqual(placement(9750, (0, 0), 1.31), 4875)
         self.assertLess(placement(9750, (.05, 0), 1), 9750)
+
+    def test_fragmentation(self):
+        ref = np.zeros((128, 128))
+        ref[40:44, 10:80] = 1
+        path = ref.copy()
+        path[:, 30:32] = 0
+        path[60, 10:41] = 1  # 31 pixels are ignored
+        self.assertEqual(component_count(path, 2), 2)
+        self.assertEqual(component_count(path, 3), 1)
+        self.assertEqual(fragmentation_loss(ref, path, .95), .035)
+        path[:, 32] = 0
+        self.assertEqual(fragmentation_loss(ref, path, .95), .07)
+        self.assertEqual(fragmentation_loss(path, ref, .95), 0)
+        self.assertEqual(fragmentation_loss(ref, path, .55), 0)
+        self.assertAlmostEqual(fragmentation_loss(ref, path, .60), .03)
+        path[60, 41] = 1
+        path[80, 10:42] = 1
+        self.assertEqual(fragmentation_loss(ref, path, .95), .14)
 
     def test_geometry(self):
         mask = np.zeros((128, 128))

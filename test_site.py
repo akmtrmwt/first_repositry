@@ -9,10 +9,11 @@ from unittest.mock import Mock
 import numpy as np
 from playwright.sync_api import sync_playwright
 
+from audit_duel import compare
 from draw import trajectory
 from local_score import mouse_widths, renderer, replay
 from site_catalog import CHARS, TIMED_WIDTH, check_font, load, validate
-from site_routes import build, estimate, trace
+from site_routes import build, estimate, measure, trace
 
 
 class SiteTest(unittest.TestCase):
@@ -27,6 +28,15 @@ class SiteTest(unittest.TestCase):
             self.assertEqual(round(seconds, 3), row["seconds"], char)
             self.assertLess(seconds, 10, char)
             self.assertGreater(row["score"], 0, char)
+
+    def test_audit(self):
+        report = dict(rounds=[dict(index=1, char="敵", status="clicked"),
+                              dict(index=2, char="乳", status="auto")],
+                      scores=["1字目「敵」 自分 89.20点、相手 67.00点",
+                              "2字目「乳」 自分 83.48点、相手 36.67点", None])
+        rows = list(compare(report, load()))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][-1], 0)
 
     def test_site_lookup(self):
         with self.assertRaises(ValueError):
@@ -82,7 +92,13 @@ class SiteTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
             output = Path(folder)/"subset.jsonl"
-            build(renderer(browser, font), "字一", output)
+            handle = renderer(browser, font)
+            build(handle, "字一", output)
+            expected = [89.20, 83.48, 80.98, 95.39, 79.46, 88.37, 90.29, 79.86, 94.81, 96.27]
+            catalog = load()
+            for char, points in zip("敵乳将略辛営電興矢判", expected, strict=True):
+                result = measure(handle, char, catalog[char]["paths"])
+                self.assertEqual(result["score"], points, char)
             browser.close()
             saved = load()
             for row in map(json.loads, output.read_text().splitlines()):

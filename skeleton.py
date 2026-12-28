@@ -3,6 +3,8 @@ import math
 
 import numpy as np
 from scipy.ndimage import correlate
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 
@@ -99,6 +101,30 @@ def grid(points):
     return weights @ np.column_stack((points[:, 2:4], np.ones(len(points))))
 
 
+def component_count(mask, radius):
+    """Count groups of at least 32 ink pixels connected within a Euclidean radius."""
+    points = np.argwhere(mask >= .45)
+    if len(points) < 32:
+        return 0
+    pairs = cKDTree(points).query_pairs(radius, output_type="ndarray")
+    edges = coo_matrix((np.ones(len(pairs), dtype=bool), pairs.T),
+                       shape=(len(points), len(points)))
+    _, labels = connected_components(edges, directed=False)
+    return int(np.count_nonzero(np.bincount(labels) >= 32))
+
+
+def fragmentation_loss(ref, path, quality):
+    if quality <= .55:
+        return 0
+    reference = component_count(ref, 2)
+    extra = component_count(path, 2) - reference
+    if extra <= 0:
+        return 0
+    # The second comparison also uses the radius-2 reference count.
+    persistent = max(0, component_count(path, 3) - reference)
+    return min(.14, .035*(extra + persistent), .6*(quality - .55))
+
+
 def geometry(ref, path, ref_box, path_box, area):
     a, b = features(ref), features(path)
     if not len(a) or not 0 < len(b) <= 2400:
@@ -135,4 +161,5 @@ def geometry(ref, path, ref_box, path_box, area):
               -.8*max(0, length-.11)-.36*max(0, aspect-.12)-max(0, changes-.12)
               -bars_penalty-distant)
     agreement = .69+.31*similarity-.85*missing-.4*penalty-distant
-    return max(.11*area, mixed, strict, min(layout, agreement))
+    quality = max(.11*area, mixed, strict, min(layout, agreement))
+    return quality - fragmentation_loss(ref, path, quality)
