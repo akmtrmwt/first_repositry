@@ -93,12 +93,14 @@ def target98(handle, row):
     """Refine a re-scored route against the pinned Windows reference."""
     best = row
     for variant, rounds, spacing in [(4, 440, 7), (7, 570, None),
-                                     (8, 920, 4.5), (9, 1350, None)]:
+                                     (8, 920, 4.5), (9, 1350, None),
+                                     (10, 1300, None), (11, 2000, 3),
+                                     (12, 3000, None)]:
         if best["score"] >= 98:
             break
         paths = split_segments(best["paths"], spacing) if spacing else best["paths"]
         best = improve(handle, best, rounds, initial=paths, variant=variant,
-                       goal=.9801, quick=(variant != 9))
+                       goal=.98 if variant >= 10 else .9801, quick=variant < 9)
     return best
 
 

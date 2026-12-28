@@ -26,6 +26,16 @@ class WindowsRoutesTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     w.read_refs(path)
 
+    def test_target98_selects_from_rescored_windows_routes(self):
+        row = dict(w.load()["木"], score=99)
+        handle = Mock()
+        pinned = handle.evaluate_handle.return_value
+        with patch.object(w, "measure", side_effect=[{"score": 97.6}, {"score": 98.03}]), \
+                patch.object(w, "target98", return_value=dict(row, score=98.03)) as search:
+            result = w.evaluate(handle, row, baseline()["images"]["ref"], True, target=98)
+        search.assert_called_once_with(pinned, dict(row, score=97.6))
+        self.assertEqual(result["score"], 98.03)
+
     def test_rescore_before_selection(self):
         row = dict(w.load()["木"], score=99)
         handle = Mock()
@@ -55,4 +65,4 @@ class DuelCatalogTests(unittest.TestCase):
             self.assertEqual(speed, row["speed"], char)
             self.assertEqual(round(seconds, 3), row["seconds"], char)
             self.assertLessEqual(seconds, 7.3, char)
-            self.assertGreaterEqual(row["score"], 97, char)
+            self.assertGreaterEqual(row["score"], 98, char)

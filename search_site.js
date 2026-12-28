@@ -306,7 +306,7 @@
                 ? focus[Math.floor(random()*focus.length)]
                 : Math.floor(random()*(wide?trial.length:paths.length));
             const line=trial[i]=trial[i].slice(), j=Math.floor(random()*line.length);
-            const amplitude=variant ? [.15,.45,1.4,.7,.25,2][step%6] : fine ? [.35,.65,1,.5][step%4] : 1;
+            const amplitude=variant>=10 ? [.04,.17,.35,.6,.02,.25,.09,1][step%8] : variant ? [.15,.45,1.4,.7,.25,2][step%6] : fine ? [.35,.65,1,.5][step%4] : 1;
             const move=[random()*2-1,random()*2-1].map(d=>d*amplitude);
             const radius=variant && step%3===0 ? 0 : 1;
             for (let k=Math.max(0,j-radius);k<=Math.min(j+radius,line.length-1);k++)
