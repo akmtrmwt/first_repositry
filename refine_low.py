@@ -14,11 +14,11 @@ from site_catalog import CATALOG, check_font, load, validate
 from site_routes import estimate, measure
 
 
-def improve(handle, row, rounds=260, restart=False, wide=False, *, initial=None):
+def improve(handle, row, rounds=260, restart=False, wide=False, *, initial=None, variant=0, goal=.976):
     if row["speed"] != 285:
         return row
     params = dict(char=row["char"], paths=initial or row["paths"], timed=True, fine=True,
-                  restart=restart, wide=wide, rounds=rounds, goal=.976)
+                  restart=restart, wide=wide, rounds=rounds, goal=goal, variant=variant)
     paths = handle.evaluate(SEARCH, params)
     speed, seconds = estimate(paths)
     if paths == row["paths"] or speed > 285 or seconds > 7.3:
@@ -46,10 +46,10 @@ def recheck(handle, row):
     return best
 
 
-def subdivide(handle, row, spacing=10):
+def split_segments(lines, spacing):
     """Give the search independent control over the middle of long segments."""
     paths = []
-    for line in row["paths"]:
+    for line in lines:
         dense = [line[0]]
         for start, end in zip(line, line[1:]):
             steps = math.ceil(math.dist(start, end) / spacing)
@@ -57,7 +57,36 @@ def subdivide(handle, row, spacing=10):
                 dense.append([round(a + (b-a)*i/steps, 2) for a, b in zip(start, end)])
             dense.append(end)
         paths.append(dense)
+    return paths
+
+
+def subdivide(handle, row, spacing=10):
+    paths = split_segments(row["paths"], spacing)
     return improve(handle, row, 480, restart=True, initial=paths)
+
+
+def target97(handle, row):
+    """Stop each stage once the full scorer confirms the target."""
+    best = improve(handle, row, 170, goal=.971)
+    if best["score"] < 97:
+        best = improve(handle, best, 420, initial=split_segments(best["paths"], 10),
+                       variant=1, goal=.9706)
+    if best["score"] < 97:
+        best = improve(handle, best, 650, initial=split_segments(best["paths"], 5),
+                       variant=2, goal=.9706)
+    for variant, spacing in [(3, None), (4, 7), (5, 3.5), (6, 12)]:
+        if best["score"] >= 97:
+            break
+        paths = split_segments(row["paths"], spacing) if spacing else best["paths"]
+        best = improve(handle, best, 850, initial=paths, variant=variant, goal=.9706)
+    # If matching the 4x4 grid is insufficient, compare nearby skeleton
+    # points in both directions. Keep using measure() as the acceptance test.
+    for variant, spacing in [(7, None), (8, 8), (9, 4)]:
+        if best["score"] >= 97:
+            break
+        paths = split_segments(row["paths"], spacing) if spacing else best["paths"]
+        best = improve(handle, best, 1400, initial=paths, variant=variant, goal=.9701)
+    return best
 
 
 def merge(rows, files, limit=95):
@@ -115,9 +144,11 @@ def main():
     parser.add_argument("--recheck", default="", help="マウス実測との差が出た字を追加探索")
     parser.add_argument("--merge", nargs="+", type=Path, help="検証して全字カタログを新規作成")
     parser.add_argument("--subdivide", action="store_true", help="上限以下の字と --recheck 指定字で長い線を分割して再探索")
-    parser.add_argument("--limit", type=float, default=95, help="対象の上限点（含む）")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--target97", action="store_true", help="97点未満を段階的に再探索")
+    selection.add_argument("--limit", type=float, default=95, help="対象の上限点（含む）")
     args = parser.parse_args()
-    limit = args.limit
+    limit = 96.99 if args.target97 else args.limit
     if not 0 <= limit <= 99.95:
         parser.error("invalid score limit")
     if not 0 <= args.shard < args.shards:
@@ -137,11 +168,14 @@ def main():
             browser.close()
             return
         for row in low[args.shard::args.shards]:
-            best = improve(handle, row)
-            if best["score"] <= limit:
-                best = improve(handle, best, 650, restart=True)
-            if best["score"] <= limit:
-                best = improve(handle, best, 550, wide=True)
+            if args.target97:
+                best = target97(handle, row)
+            else:
+                best = improve(handle, row)
+                if best["score"] <= limit:
+                    best = improve(handle, best, 650, restart=True)
+                if best["score"] <= limit:
+                    best = improve(handle, best, 550, wide=True)
             rechecking = row["char"] in args.recheck
             if rechecking:
                 best = recheck(handle, best)

@@ -29,14 +29,15 @@ RENDER = """
     }
     function normalize(ctx, side, n=128) {
         let left = 256, top = 256, right = 0, bottom = 0;
-        alpha(ctx).forEach((a, i) => {
-            if (a <= 20) return;
-            const x = i % 256, y = Math.floor(i / 256);
+        const rgba = ctx.getImageData(0,0,256,256).data;
+        for (let i=0; i<65536; i++) {
+            if (rgba[4*i+3] <= 20) continue;
+            const x = i & 255, y = i >> 8;
             left = Math.min(left, x);
             top = Math.min(top, y);
             right = Math.max(right, x);
             bottom = Math.max(bottom, y);
-        });
+        }
         const w = right-left+1, h = bottom-top+1;
         if (w <= 0 || h <= 0) throw Error('空の字形です');
         const scale = side / Math.max(w, h);

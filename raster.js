@@ -1,16 +1,15 @@
 // Render recorded normalized points in an isolated Chromium page.
-({strokes, char, pathOnly=false, withBounds=false}) => {
+({strokes, char, pathOnly=false, withBounds=false, layers=null}) => {
     const middle = (a,b) => a.map((v,i) => (v+b[i])/2);
     const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
     let turns = 0, reversal = 0;
-    function raster(fixed) {
-        const ctx = surface(256);
+    function drawStrokes(ctx, fixed, lines) {
         function dot(x,y,radius) {
             ctx.beginPath();
             ctx.arc(x,y,radius,0,2*Math.PI);
             ctx.fill();
         }
-        for (const stroke of strokes) {
+        for (const stroke of lines) {
             const points = stroke.map(p => [256*p.x,256*p.y,256*(fixed || p.width)]);
             if (!points.length) continue;
             let from = points[0], last, direction = [0,0], turn = 0;
@@ -43,6 +42,30 @@
                 }
                 from = to;
             }
+        }
+    }
+    function raster(fixed) {
+        const ctx = surface(256);
+        if (layers) {
+            // Candidate ranking only. Compositing layers can round edge alpha
+            // differently, so finalists always go through uncached rendering.
+            const cache = fixed ? layers.path : layers.ink;
+            for (const stroke of strokes) {
+                let layer = cache.get(stroke);
+                if (!layer) {
+                    const part = surface(256);
+                    const t = turns, r = reversal;
+                    drawStrokes(part, fixed, [stroke]);
+                    layer = {canvas:part.canvas, turns:turns-t, reversal:reversal-r};
+                    cache.set(stroke, layer);
+                } else {
+                    turns += layer.turns;
+                    reversal += layer.reversal;
+                }
+                ctx.drawImage(layer.canvas,0,0);
+            }
+        } else {
+            drawStrokes(ctx, fixed, strokes);
         }
         return normalize(ctx,104);
     }

@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -107,7 +107,7 @@
         const stretch = [0,1].map(k=>Math.max(1/1.28,Math.min(1.28,
             ratio(ref.bounds,k)/ratio(image.bounds,k))));
         const grid = new Float64Array(48);
-        const bars=[];
+        const bars=[], points=[];
         let length=0;
         for (const p of active) {
             let xx=0,yy=0,xy=0;
@@ -119,6 +119,7 @@
             length+=weight;
             if (timed && u>=.6) addBar(bars,((p%128)-64)*stretch[0],((p>>7)-64)*stretch[1]);
             const x=((p%128)-64)*stretch[0]/26+1.5, y=((p>>7)-64)*stretch[1]/26+1.5;
+            if (variant>=7) points.push(x*26,y*26,u,v,weight);
             for (let j=Math.max(0,Math.floor(y));j<4 && j<y+1;j++)
                 for (let i=Math.max(0,Math.floor(x));i<4 && i<x+1;i++) {
                     const w=weight*(1-Math.abs(x-i))*(1-Math.abs(y-j)), k=3*(4*j+i);
@@ -126,9 +127,41 @@
                 }
         }
         for (const b of bars) b.width=b.right-b.left;
-        return {parts,length,grid:grid.map(v=>v/length),persistent,
+        return {parts,length,points,grid:grid.map(v=>v/length),persistent,
             counts:timed && crossings(image.pixels),
             bars:bars.filter(b=>b.width>=30 && b.n>.45*b.width).sort((a,b)=>a.h-b.h || a.width-b.width)};
+    }
+    // Approximate the agreement branch for routes with good grid scores
+    // but misplaced strokes. One pairwise pass gives both nearest distances.
+    function agreementLoss(a,b) {
+        const da=new Float64Array(a.length/5).fill(400);
+        const db=new Float64Array(b.length/5).fill(400);
+        for (let i=0;i<a.length;i+=5) {
+            let best=400;
+            for (let j=0;j<b.length;j+=5) {
+                const dx=a[i]-b[j], dy=a[i+1]-b[j+1];
+                const xy=dx*dx+dy*dy;
+                if (xy>=400) continue;
+                const du=a[i+2]-b[j+2], dv=a[i+3]-b[j+3];
+                const d=xy+25*(du*du+dv*dv);
+                if (d<best) best=d;
+                if (d<db[j/5]) db[j/5]=d;
+            }
+            da[i/5]=best;
+        }
+        function stats(points,dist) {
+            let total=0,quality=0,gap=0;
+            for (let i=0;i<dist.length;i++) {
+                const w=points[i*5+4];
+                total+=w;
+                quality+=w/(1+dist[i]/94);
+                gap+=w*Math.max(0,Math.min(1,(dist[i]-72)/90));
+            }
+            return [quality/total,gap/total];
+        }
+        const [qa,ga]=stats(a,da), [qb,gb]=stats(b,db);
+        return .31*(1-.65*Math.min(qa,qb)-.35*Math.max(qa,qb))+
+               .85*(Math.abs(ga-gb)+.22*Math.min(ga,gb));
     }
     const target=features(ref);
     function samples(line) {
@@ -156,9 +189,16 @@
         if (timed && points.length>=3) points.at(-1).width*=.8;
         return points;
     }
+    const layers=variant ? {path:new WeakMap(), ink:new WeakMap()} : null;
+    const retained=new WeakMap();
+    function sampled(line) {
+        if (!layers) return samples(line);
+        if (!retained.has(line)) retained.set(line,samples(line));
+        return retained.get(line);
+    }
     function evaluate(lines) {
-        const {path,wobble,origin,bounds}=render({char,strokes:lines.map(samples),pathOnly:true,withBounds:timed});
-        const {parts,length,grid,bars,counts,persistent}=features(path);
+        const {path,wobble,origin,bounds}=render({char,strokes:lines.map(sampled),layers,pathOnly:true,withBounds:timed});
+        const {parts,length,grid,bars,counts,persistent,points}=features(path);
         let loss=.8*Math.max(0,Math.abs(Math.log(length/target.length))-.11);
         for (let i=0;i<48;i+=3)
             loss+=.28*Math.abs(grid[i+2]-target.grid[i+2])+
@@ -174,6 +214,10 @@
             const aspect=Math.abs(Math.log(stretch[0]/stretch[1]));
             loss+=Math.max(0,change/Math.max(1,total)-.12)+barPenalty(target.bars,bars)
                 +.36*Math.max(0,aspect-.12);
+            if (variant>=7) {
+                const disagreement=agreementLoss(target.points,points);
+                loss=Math.max(loss,disagreement)+.035*Math.min(loss,disagreement);
+            }
             const split=extra && Math.min(.14,.035*(extra+persistent),.6*Math.max(0,.45-loss));
             const offset=origin.map((v,k)=>(v+bounds[k]/2-128)/256);
             const distance=Math.hypot(...offset.map(v=>Math.round(v*512)))/512;
@@ -231,7 +275,7 @@
         if (next.extra>=best.extra) break;
         best=next;
     }
-    let seed=char.codePointAt(0)+(fine?1000003:0)+(restart?7919:0)+(wide?35023:0);
+    let seed=char.codePointAt(0)+(fine?1000003:0)+(restart?7919:0)+(wide?35023:0)+variant*137813;
     const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
     const base=best.lines;
     if (timed) {
@@ -253,9 +297,10 @@
                 ? focus[Math.floor(random()*focus.length)]
                 : Math.floor(random()*(wide?trial.length:paths.length));
             const line=trial[i]=trial[i].slice(), j=Math.floor(random()*line.length);
-            const amplitude=fine ? [.35,.65,1,.5][step%4] : 1;
+            const amplitude=variant ? [.15,.45,1.4,.7,.25,2][step%6] : fine ? [.35,.65,1,.5][step%4] : 1;
             const move=[random()*2-1,random()*2-1].map(d=>d*amplitude);
-            for (let k=Math.max(0,j-1);k<=Math.min(j+1,line.length-1);k++)
+            const radius=variant && step%3===0 ? 0 : 1;
+            for (let k=Math.max(0,j-radius);k<=Math.min(j+radius,line.length-1);k++)
                 line[k]=line[k].map((v,axis)=>round(v+move[axis]*(k===j?1:.3)));
         }
         const next=evaluate(trial);

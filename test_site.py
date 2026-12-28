@@ -15,7 +15,7 @@ from draw import trajectory
 from fold_routes import alternatives, fold, improve
 from local_score import mouse_widths, renderer, replay
 from optimize_site import SEARCH, optimize, refine_97
-from refine_low import improve as improve_low, merge, subdivide
+from refine_low import improve as improve_low, merge, subdivide, target97
 from site_catalog import ROOT, CHARS, TIMED_WIDTH, check_font, load, route_id, validate
 from site_routes import build, estimate, measure, trace
 
@@ -31,7 +31,7 @@ class SiteTest(unittest.TestCase):
             self.assertEqual(speed, row["speed"], char)
             self.assertEqual(round(seconds, 3), row["seconds"], char)
             self.assertLess(seconds, 10, char)
-            self.assertGreaterEqual(row["score"], 96, char)
+            self.assertGreaterEqual(row["score"], 97, char)
 
     def test_audit(self):
         report = dict(rounds=[dict(index=1, char="敵", status="clicked"),
@@ -84,6 +84,22 @@ class SiteTest(unittest.TestCase):
                 merge(rows, [shard])
             with self.assertRaises(ValueError):
                 merge(rows, [shard], limit=96)
+
+    def test_target97(self):
+        row = dict(score=96.48, paths=[[[30, 10], [30, 40]]])
+        goal = dict(row, score=97)
+        with patch("refine_low.improve", side_effect=[row, goal]) as search:
+            self.assertIs(target97(None, row), goal)
+            self.assertEqual(search.call_count, 2)
+            self.assertEqual(search.call_args.kwargs["variant"], 1)
+            self.assertEqual(len(search.call_args.kwargs["initial"][0]), 4)
+
+    def test_target97_retry_budget(self):
+        row = dict(score=96.99, paths=[[[20, 25], [35, 25]]])
+        with patch("refine_low.improve", return_value=row) as search:
+            self.assertIs(target97(None, row), row)
+            self.assertEqual([c.kwargs.get("variant", 0) for c in search.call_args_list],
+                             list(range(10)))
 
     def test_subdivide(self):
         line = [[30, 10], [30, 40], [35, 40]]
@@ -288,7 +304,9 @@ class SiteTest(unittest.TestCase):
                 initial = optimize(handle, row)
                 previous = refine_97(handle, initial)
                 refined = refine_97(handle, previous, band=95)
-                self.assertEqual(improve(handle, refined), saved[row["char"]])
+                folded = improve(handle, refined)
+                final = target97(handle, folded) if folded["score"] < 97 else folded
+                self.assertEqual(final, saved[row["char"]])
             for char in "首飲忠古在":
                 row = saved[char]
                 proxy = handle.evaluate(SEARCH, dict(char=char, paths=row["paths"],
