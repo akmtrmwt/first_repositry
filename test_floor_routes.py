@@ -27,7 +27,7 @@ class FloorTests(unittest.TestCase):
 
     @patch("floor_routes.check")
     def test_replay_overrides_search_and_falls_back(self, check):
-        old = dict(char="討", score=99.36)
+        old = dict(char="討", score=99.36, paths=[[[10,10],[12,12]]])
         candidates = [dict(value=99.45, paths=[]), dict(value=99.54, paths=[])]
         better = dict(old, score=99.44)
         check.side_effect = [None, better, dict(old, score=99.35), dict(old)]

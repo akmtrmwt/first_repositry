@@ -15,7 +15,7 @@ def init(font, refs):
     runner = j.render.evaluate_handle("""render=>{
         const search = (""" + j.SEARCH + """);
         return raw=>{
-            const {char,ref,options,speed,seed,rounds,passes,target=99.70,continuous=false,align=0}=JSON.parse(raw);
+            const {char,ref,options,speed,seed,rounds,passes,target=99.70,continuous=false,align=0,patience=0}=JSON.parse(raw);
             ref.pixels = Array.from(atob(ref.pixels), c=>c.charCodeAt(0));
             const fixed = data=>data.pathOnly || data.inkOnly ? render(data) :
                 {ref,duel_rules:5,char};
@@ -31,12 +31,12 @@ def init(font, refs):
             const candidates=[{index,paths,value,i:0}];
             let tried=0;
             for(let i=0;i<passes && value<target;i++){
-                const next=search(fixed,{...params,paths,variant:seed+i,rounds,
+                if (patience && tried-candidates.at(-1).i>=patience) break;
+                const {paths:next,score}=search(fixed,{...params,paths,variant:seed+i,rounds,returnScore:true,
                     budget:true,fine:true,joint:true,diverse:true,refine:true,
                     redraw:true,rebuild:i%3===2,coupled:i%2===0,goal:continuous ? target/100+.00005 : .9995});
                 tried++;
                 if (next===paths) continue;
-                const score=inspect(next);
                 if (continuous ? score<=value : Math.floor(score*100)<=Math.floor(value*100)) continue;
                 paths=next;
                 value=score;

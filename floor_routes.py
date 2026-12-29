@@ -26,6 +26,8 @@ def choose(handle, old, candidates):
     for cand in reversed(candidates):
         if cand["value"] < old["score"] - .05:
             break
+        if cand["paths"] == old["paths"]:
+            continue
         row = check(handle, old["char"], cand["paths"])
         if row and row["score"] > old["score"]:
             return row
@@ -43,6 +45,8 @@ def improve(task):
             raise ValueError(char)
     best = state["row"]
     stage = f"{args.goal}-{args.stage}-{args.seed}-{args.rounds}-{args.passes}-{args.align}"
+    if args.patience:
+        stage += f"-p{args.patience}"
     if best["score"] >= args.goal or stage in state["stages"]:
         return char, base["score"], best["score"]
     ref = json.loads(args.custom.read_text()) if j.uses_custom_model(base) else j.models[char]
@@ -52,13 +56,14 @@ def improve(task):
         raise ValueError(f"No feasible seeds for {char}")
     result = json.loads(fast.runner.evaluate("(f,d)=>f(d)", json.dumps(dict(
         char=char, ref=pack(ref), speed=DUEL_SPEED, options=options, seed=args.seed,
-        rounds=args.rounds, passes=args.passes, continuous=True, target=args.goal,
+        rounds=args.rounds, passes=args.passes, continuous=True, target=args.goal, patience=args.patience,
         align=args.align if args.stage in ("align", "retrace") else 0))))
     h = j.bind(j.render, char, ref)
     try:
         best = choose(h, best, result["candidates"])
     finally:
         h.dispose()
+    state["tried"] = result["tried"]
     state["stages"].append(stage)
     state["row"] = best
     tmp = path.with_suffix(".tmp")
@@ -75,6 +80,7 @@ if __name__ == "__main__":
     p.add_argument("--passes", type=int, default=18)
     p.add_argument("--rounds", type=int, default=160)
     p.add_argument("--align", type=int, default=1800)
+    p.add_argument("--patience", type=int, default=0, help="Stop after N unproductive passes (0 disables)")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--seed", type=int, default=90500)
     p.add_argument("--stage", choices=["local","compact","wide","standard","local2","align","retrace"], default="local")
@@ -84,6 +90,8 @@ if __name__ == "__main__":
         p.error("workers, passes, align and rounds must be positive")
     if args.out is None:
         args.out = Path(f"runs/floor{round(10*args.goal)}")
+    if args.patience < 0:
+        p.error("patience cannot be negative")
     args.out.mkdir(exist_ok=True, parents=True)
     snapshot = args.out/"base.jsonl"
     if not snapshot.exists():
