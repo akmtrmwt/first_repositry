@@ -15,7 +15,7 @@ from scipy.ndimage import shift
 from draw import GLYPHS, trajectory
 from local_score import mouse_widths, renderer, score
 from optimize_ki import samples
-from site_catalog import CHARS, TIMED_WIDTH, check_font, validate
+from site_catalog import CHARS, TIMED_WIDTH, MAX_ROUTE_SPEED, check_font, route_length, validate
 from skeleton import thin
 
 
@@ -109,16 +109,19 @@ def trace(mask, tolerance=1.15):
     return routes
 
 
-def estimate(paths, *, limit=7.3):
+def estimate(paths, *, limit=7.3, speed=None):
     if not 0 < limit <= 9:
         raise ValueError("描画時間の上限は9秒です")
-    length = sum(math.dist(p, q)*3.44 for line in paths for p, q in zip(line, line[1:]))
-    speed = max(285, math.ceil(length/max(4, limit-.05*len(paths))))
+    length = route_length(paths)
+    if speed is None:
+        speed = max(285, math.ceil(length/max(4, limit-.05*len(paths))))
+    elif not 0 < speed <= MAX_ROUTE_SPEED:
+        raise ValueError("描画速度が範囲外です")
     return speed, length/speed + .05*len(paths)
 
 
-def measure(handle, char, routes, *, report=None, limit=7.3):
-    speed, seconds = estimate(routes, limit=limit)
+def measure(handle, char, routes, *, report=None, limit=7.3, speed=None):
+    speed, seconds = estimate(routes, limit=limit, speed=speed)
     data = samples(routes, speed=speed, char=char)
     data["mode"] = "timed"
     data["strokes"] = [mouse_widths(line, TIMED_WIDTH) for line in data["strokes"]]

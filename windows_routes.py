@@ -89,7 +89,7 @@ def evaluate(handle, row, ref, optimize=False, *, target=97):
     char = row["char"]
     pinned = bind(handle, char, ref)
     try:
-        before = dict(row, **measure(pinned, char, row["paths"], limit=9 if row["speed"] == 285 else 7.3))
+        before = dict(row, **measure(pinned, char, row["paths"], speed=row["speed"]))
         validate(before)
         if not optimize or before["score"] >= target:
             return before
@@ -103,7 +103,7 @@ def evaluate(handle, row, ref, optimize=False, *, target=97):
             best = target98(pinned, before)
         else:
             best = before if before["score"] >= 97 else target97(pinned, before)
-        actual = measure(pinned, char, best["paths"], limit=9 if best["speed"] == 285 else 7.3)
+        actual = measure(pinned, char, best["paths"], speed=best["speed"])
         if any(best[k] != v for k, v in actual.items()):
             raise ValueError(f"再現できない経路 {char}")
         return best

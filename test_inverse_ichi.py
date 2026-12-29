@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 
 from inverse_ichi import fit, inverse_seed
 from local_score import renderer
-from site_catalog import WINDOWS_CATALOG, load, route_id
+from site_catalog import WINDOWS_CATALOG, load
 from windows_routes import bind, read_refs
 
 
@@ -34,7 +34,7 @@ class IchiTests(unittest.TestCase):
             handle = renderer(browser, Path(os.environ["BIMOJI_FONT"]))
             row, _, report = fit(bind(handle, "一", ref), ref)
             browser.close()
-        self.assertEqual(route_id(row), route_id(load(WINDOWS_CATALOG)["一"]))
+        self.assertEqual(row["paths"], load(WINDOWS_CATALOG)["一"]["paths"])
         self.assertEqual(row["score"], 99.95)
         self.assertEqual(report["layout"], 100)
         self.assertEqual(report["agreement"], 100)

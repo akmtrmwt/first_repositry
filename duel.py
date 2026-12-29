@@ -13,7 +13,7 @@ from audit_duel import match_summary
 from draw import SITE, draw
 from duel_history import data_dir, history, new_match, save
 from watch_ratings import INTERVAL, fetch, snapshot
-from site_catalog import duel_catalog, load, route_id
+from site_catalog import duel_catalog, load_duel, route_id
 
 DUEL = SITE + "#duel"
 FIND = "対戦相手を探す"
@@ -384,8 +384,8 @@ def main():
         print("TOP100入賞歴は匿名でも無期限公開・取消不可。試合中の退出は負けになります。")
     show = args.show or args.series
     catalog = args.catalog or duel_catalog()
-    rows = load(catalog)
-    print("対戦用の描画経路", catalog)
+    rows = load_duel(catalog)
+    print("対戦用の描画経路", catalog, next(iter(rows.values()))["speed"], "px/秒")
     with sync_playwright() as pw:
         context = open_profile(pw, root, show)
         try:

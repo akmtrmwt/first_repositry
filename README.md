@@ -123,6 +123,8 @@ python draw.py 木 --profile fitted --speed 225 --spacing 7 --show
 
 ## 対戦時の描画経路
 
+全国対戦の目標速度は用紙幅344px換算で570px/秒です。補間間隔は7pxのままです。速度は経路IDに含まれるため、`audit_duel.py --current` は以前の285px/秒の試合を除外します。
+
 Windows の `duel.py` は [Windows向け経路](profiles/site-windows.jsonl) を自動選択します。
 通常は `git pull origin work` で更新するだけです。起動時に読み込んだファイル名を表示します。
 [Windowsでの予測得点一覧](docs/windows-scores.csv) の before と after は同じWindowsのお手本で採点した最適化前後の値です。

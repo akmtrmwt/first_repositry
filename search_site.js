@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -209,7 +209,7 @@
             for (let j=1;j<=n;j++) {
                 const x=(a+dx*j/n)/100,y=(b+dy*j/n)/100,last=points.at(-1);
                 const distance=Math.hypot(x-last.x,y-last.y);
-                if (timed) dt+=Math.hypot(dx,dy)*3440/(285*n);
+                if (timed) dt+=Math.hypot(dx,dy)*3440/(speed*n);
                 if (distance<.0025) continue;
                 const point={x,y};
                 if (timed) {
@@ -444,11 +444,11 @@
         if (!retained.has(line)) retained.set(line,samples(line));
         return retained.get(line);
     }
-    // Match site_routes.estimate at the fixed 285 px/s before ranking.
+    // Match site_routes.estimate at the chosen speed before ranking.
     // Otherwise a single overlong edit can invalidate a whole batch.
     const lengths=new WeakMap();
     function fits(lines) {
-        let remaining=(limit-.05*lines.length)*285;
+        let remaining=(limit-.05*lines.length)*speed;
         for (const line of lines) {
             if (!lengths.has(line)) {
                 let length=0;
@@ -946,6 +946,32 @@
         trial[index]=line;
         return trial;
     }
+    // Project an existing stroke onto the nearest extracted guide segments.
+    // Keep both passes of a folded stroke in their original order.
+    function guideMove(state) {
+        const trial=state.lines.slice(), i=Math.floor(random()*trial.length);
+        const strength=.1+.85*random(), offset=(random()-.5)*1.4;
+        const line=trial[i].map(([x,y])=>{
+            let best=16, result=[x,y];
+            for (const guide of guides) {
+                for (let j=1;j<guide.length;j++) {
+                    const [a,b]=guide[j-1], u=guide[j][0]-a, v=guide[j][1]-b;
+                    const n=u*u+v*v;
+                    if (!n) continue;
+                    const t=Math.max(0,Math.min(1,((x-a)*u+(y-b)*v)/n));
+                    const dx=a+t*u-x, dy=b+t*v-y;
+                    const d=dx*dx+dy*dy;
+                    if (d>=best) continue;
+                    best=d;
+                    result=[round(x+strength*dx-offset*v/Math.sqrt(n)),
+                            round(y+strength*dy+offset*u/Math.sqrt(n))];
+                }
+            }
+            return result;
+        });
+        trial[i]=line;
+        return trial;
+    }
     // Approximate the joint effect of many edits on independent spans. Grid
     // deltas are additive only locally, so render every finalist again.
     function combine(state) {
@@ -953,7 +979,8 @@
         const base=state.grid.map((v,k)=>v-target.grid[k]);
         let winner=state;
         for (let step=0;step<rounds;step++) {
-            const trial=rebuild && step%2===0 ? rebuildStroke(state) :
+            const trial=guides && step%4===0 ? guideMove(state) :
+                rebuild && step%2===0 ? rebuildStroke(state) :
                 redraw && step%5<2 ? bendMove(state) : refine && step%4===3 ? microMove(state,step) :
                 step%3===0 ? mismatchMove(state,step>>1) :
                 step%3===1 ? cellMove(state,step) : guidedMove(state,step);

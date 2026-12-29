@@ -17,7 +17,7 @@ def diagnose(handle, row, refs=None):
     pinned = bind(handle, row["char"], refs[row["char"]]) if refs is not None else handle
     try:
         result = measure(pinned, row["char"], row["paths"], report=report,
-                         limit=9 if row["speed"] == 285 else 7.3)
+                         speed=row["speed"])
     finally:
         if refs is not None:
             pinned.dispose()

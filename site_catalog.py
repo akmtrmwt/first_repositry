@@ -12,6 +12,7 @@ HASH = "b1ff3f970ca9b82329a39329781c90baf7a57268c73331b3ba3fb564b6f9dce0"
 CATALOG = ROOT/"profiles/site.jsonl"
 WINDOWS_CATALOG = ROOT/"profiles/site-windows.jsonl"
 TIMED_WIDTH = .029
+DUEL_SPEED = 570
 MAX_ROUTE_SPEED = 1000  # px/s on a 344px sheet
 
 
@@ -58,6 +59,23 @@ def load(path=CATALOG):
 def duel_catalog():
     """Use the platform-specific predictions for play and current-route audits."""
     return WINDOWS_CATALOG if sys.platform == "win32" else CATALOG
+
+
+def route_length(paths):
+    """Travel in CSS pixels on a 344px sheet."""
+    return sum(math.dist(a, b)*3.44 for line in paths for a, b in zip(line, line[1:]))
+
+
+def load_duel(path=None):
+    """Use the common duel speed without changing historical practice files."""
+    rows = load(path or duel_catalog())
+    for row in rows.values():
+        if row["speed"] == DUEL_SPEED:
+            continue
+        length = route_length(row["paths"])
+        row.update(speed=DUEL_SPEED, seconds=round(length/DUEL_SPEED + .05*row["lines"], 3))
+        validate(row)
+    return rows
 
 
 def lookup(char):

@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from duel_history import data_dir
-from site_catalog import ROOT, duel_catalog, load, route_id
+from site_catalog import ROOT, duel_catalog, load_duel, route_id
 
 
 def compare(report, baseline, current=None):
@@ -61,7 +61,7 @@ def main():
     args = parser.parse_args()
     if args.catalog and not args.current:
         parser.error("--catalog は --current と併用してください")
-    current = load(args.catalog or duel_catalog()) if args.current else None
+    current = load_duel(args.catalog or duel_catalog()) if args.current else None
     paths = args.files or sorted((data_dir()/"matches").glob("*/result.json"))
     baseline = json.loads((ROOT/"profiles/site-baseline.json").read_text(encoding="utf8"))
     errors = []
