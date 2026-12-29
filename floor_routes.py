@@ -35,7 +35,8 @@ def improve(task):
         if state["input"] != route_id(base) or state["before"] != base["score"]:
             raise ValueError(char)
     best = state["row"]
-    if best["score"] >= TARGET or args.stage in state["stages"]:
+    stage = f"{args.stage}-{args.seed}-{args.rounds}-{args.passes}-{args.align}"
+    if best["score"] >= TARGET or stage in state["stages"]:
         return char, base["score"], best["score"]
     ref = json.loads(args.custom.read_text()) if j.uses_custom_model(base) else j.models[char]
     options = ([best["paths"]] if args.stage in ("local", "align", "local2") else
@@ -51,7 +52,7 @@ def improve(task):
         best = choose(h, best, result["candidates"])
     finally:
         h.dispose()
-    state["stages"].append(args.stage)
+    state["stages"].append(stage)
     state["row"] = best
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")
