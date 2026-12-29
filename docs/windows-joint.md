@@ -99,3 +99,35 @@ python joint_routes.py --refs runs/windows/refs.zip --font runs/model.woff2 --ca
 python joint_routes.py --refs runs/windows/refs.zip --font runs/model.woff2 --catalog runs/before-990.jsonl --out runs/first-990 --band 99 99.30 --start 308 --rounds 300 --passes 4 --refine
 python joint_routes.py --refs runs/windows/refs.zip --font runs/model.woff2 --catalog runs/pass2-990.jsonl --out runs/redraw-990 --chars "相序" --start 340 --rounds 300 --passes 16 --redraw
 ```
+
+## 筆画単位の再構築を8字で比較
+
+`84e2626` 時点で前節の487字のうち99.50点に届かなかった455字から、配置の損失が主な4字（丁・北・味・札）と一致度の損失が主な4字（半・署・演・養）を選んだ。目標に近い文字を多めに含むため、達成率を455字全体には外挿できない。
+
+ここでの1筆画はマウスを押してから離すまで。元の経路をたどる順番を保ち、長さに沿って等間隔に制御点を置き直す。近くにあるお手本の中心線のうち向きが近い点を重視し、線と垂直な方向に位置を補正する。筆画ごとに間隔、補正の強さ、左右のずれ、始点・終点を変える。筆順の変更や、分割された筆画の結合は行わない。
+
+従来方式は `--redraw`、再構築併用は `--rebuild`。後者は候補生成の半分を筆画全体の引き直しに使い、残りで部分修正を試す。両方式とも同じ開始経路から1巡360回、最大20巡で、99.50点以上になった時点で終了する。追加試験は従来方式の結果から半・丁・北・演の4字を再構築併用で最大10巡したもの。追加試験は同条件の比較から除外した。
+
+| 文字 | 開始 | 従来 | 再構築併用 | 追加試験 | 採用 |
+|---|---:|---:|---:|---:|---:|
+| 半 | 99.00 | 99.06 | 99.08 | 99.14 | 99.14 |
+| 丁 | 99.11 | 99.41 | 99.40 | 99.41 | 99.41 |
+| 北 | 99.37 | 99.49 | 99.44 | 99.50 | 99.50 |
+| 味 | 99.40 | 99.50 | 99.50 | — | 99.50 |
+| 署 | 99.44 | 99.45 | 99.50 | — | 99.50 |
+| 演 | 99.45 | 99.46 | 99.49 | 99.46 | 99.49 |
+| 養 | 99.47 | 99.50 | 99.50 | — | 99.50 |
+| 札 | 99.48 | 99.50 | 99.50 | — | 99.50 |
+
+同条件での平均は従来99.42125点、再構築併用99.42625点。再構築併用のほうが高かったのは3字、同点3字、低かったのは2字。99.50点以上は3字から4字に増えた。追加試験で「北」も到達した。「演」は別途、再構築併用の99.49点から同方式を10巡追加しても変わらなかった。各字の最高得点を採用し、平均は99.3400点から99.4425点になった。
+
+「署」は再構築併用の2巡目に3本目を17点から10点、4本目を16点から12点に作り直し、5巡目には11本目を13点から8点に変更した。6巡目に99.50点に達した経路から3本目だけ開始時に戻すと99.45点、11本目だけ戻すと99.42点だった。いずれも285px/秒。各筆画の影響は他の筆画にも依存するため、差は合算できない。
+
+再現する場合は `84e2626` の `profiles/site-windows.jsonl` を `runs/stroke/base.jsonl` に用意する。
+
+```powershell
+python joint_routes.py --refs runs/windows/refs.zip --font runs/model.woff2 --catalog runs/stroke/base.jsonl --chars 丁半北味署札養演 --start 402 --rounds 360 --passes 20 --redraw --out runs/stroke/control
+python joint_routes.py --refs runs/windows/refs.zip --font runs/model.woff2 --catalog runs/stroke/base.jsonl --chars 丁半北味署札養演 --start 402 --rounds 360 --passes 20 --redraw --rebuild --out runs/stroke/new
+python joint_routes.py --refs runs/windows/refs.zip --font runs/model.woff2 --catalog runs/stroke/control/routes.jsonl --chars 北丁半演 --start 422 --rounds 360 --passes 10 --redraw --rebuild --out runs/stroke/extra
+python joint_routes.py --refs runs/windows/refs.zip --font runs/model.woff2 --catalog runs/stroke/new/routes.jsonl --chars 演 --start 422 --rounds 360 --passes 10 --rebuild --out runs/stroke/en
+```

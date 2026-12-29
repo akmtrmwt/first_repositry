@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -848,18 +848,30 @@
         return line.every(p=>p.every(v=>v>0 && v<100)) &&
             line.some(p=>Math.hypot(p[0]-line[0][0],p[1]-line[0][1])>=.25);
     }
+    // Convert the normalized reference skeleton to the current paper coordinates.
+    function paperSkeleton(state) {
+        const {path}=state;
+        if (!state.skeleton) {
+            const scale=Math.max(...path.bounds)/104/2.56;
+            state.skeleton=target.active.map((_,i)=>{
+                const [x,y]=[0,1].map(k=>(path.origin[k]+path.bounds[k]/2)/2.56+
+                    ((target.points[5*i+k]-39)/Math.min(1.28,Math.max(1/1.28,ratio(ref.bounds,k)/ratio(path.bounds,k)))+.5)*scale);
+                return {x,y,u:target.points[5*i+2],v:target.points[5*i+3]};
+            });
+        }
+        return state.skeleton;
+    }
     // Rebuild part of a segment along a missing local reference tangent.
     function bendMove(state) {
-        const {lines,path}=state;
+        const {lines}=state;
         if (!state.hints) {
             const drawn=new Set(state.active);
-            const scale=Math.max(...path.bounds)/104/2.56;
+            const skeleton=paperSkeleton(state);
             state.hints=[];
             for (let i=0;i<target.active.length;i++) {
                 if (drawn.has(target.active[i])) continue;
                 const angle=.5*Math.atan2(target.points[5*i+3],target.points[5*i+2]);
-                const [x,y]=[0,1].map(k=>(path.origin[k]+path.bounds[k]/2)/2.56+
-                    ((target.points[5*i+k]-39)/Math.min(1.28,Math.max(1/1.28,ratio(ref.bounds,k)/ratio(path.bounds,k)))+.5)*scale);
+                const {x,y}=skeleton[i];
                 const u=Math.cos(angle),v=Math.sin(angle);
                 const opts=[];
                 lines.forEach((line,l)=>{
@@ -893,6 +905,47 @@
         line.splice(start,end-start,...points);
         return trial;
     }
+    // Refit a full pen-down path. Preserve the order of passes through folds
+    // by sampling arc length, then fit the normal component to the skeleton.
+    function rebuildStroke(state) {
+        const {lines}=state;
+        const skeleton=paperSkeleton(state);
+        const index=Math.floor(random()*lines.length), old=lines[index];
+        const dist=[0];
+        for (let i=1;i<old.length;i++)
+            dist.push(dist[i-1]+Math.hypot(old[i][0]-old[i-1][0],old[i][1]-old[i-1][1]));
+        const length=dist.at(-1);
+        if (length<.25) return null;
+        const count=Math.ceil(length/(1.4+random()*4));
+        const strength=.1+.95*random(), offset=(random()-.5)*1.25;
+        const start=(random()-.5)*1.6, end=(random()-.5)*1.6;
+        const line=[];
+        let j=1;
+        for (let i=0;i<=count;i++) {
+            const d=length*i/count;
+            while (j<old.length-1 && (dist[j]<d || dist[j]===dist[j-1])) j++;
+            const len=dist[j]-dist[j-1];
+            if (!len) return null;
+            const dx=(old[j][0]-old[j-1][0])/len, dy=(old[j][1]-old[j-1][1])/len;
+            const s=d-dist[j-1]+(i===0 ? start : i===count ? end : 0);
+            const x=old[j-1][0]+s*dx,y=old[j-1][1]+s*dy;
+            let sum=0,weight=0;
+            for (const p of skeleton) {
+                const a=p.x-x,b=p.y-y,r=a*a+b*b;
+                if (r>10) continue;
+                const align=p.u*(dx*dx-dy*dy)+p.v*2*dx*dy;
+                if (align<0) continue;
+                const w=(10-r)*(align+.1);
+                sum+=w*(b*dx-a*dy);
+                weight+=w;
+            }
+            const shift=offset+(weight ? strength*sum/weight : 0);
+            line.push([round(x-shift*dy),round(y+shift*dx)]);
+        }
+        const trial=lines.slice();
+        trial[index]=line;
+        return trial;
+    }
     // Approximate the joint effect of many edits on independent spans. Grid
     // deltas are additive only locally, so render every finalist again.
     function combine(state) {
@@ -900,7 +953,8 @@
         const base=state.grid.map((v,k)=>v-target.grid[k]);
         let winner=state;
         for (let step=0;step<rounds;step++) {
-            const trial=redraw && step%5<2 ? bendMove(state) : refine && step%4===3 ? microMove(state,step) :
+            const trial=rebuild && step%2===0 ? rebuildStroke(state) :
+                redraw && step%5<2 ? bendMove(state) : refine && step%4===3 ? microMove(state,step) :
                 step%3===0 ? mismatchMove(state,step>>1) :
                 step%3===1 ? cellMove(state,step) : guidedMove(state,step);
             if (!trial || trial.length<n || trial.length>n+1) continue;

@@ -41,6 +41,14 @@ class JointTests(unittest.TestCase):
         params = handle.evaluate.call_args.args[1]
         self.assertTrue(params["redraw"] and params["refine"])
 
+    def test_rebuild_enables_joint_redraw(self):
+        row = load(WINDOWS_CATALOG)["丁"]
+        handle = Mock()
+        handle.evaluate.return_value = row["paths"]
+        self.assertIs(optimize(handle, row, 402, 360, goal=99.95, rebuild=True), row)
+        params = handle.evaluate.call_args.args[1]
+        self.assertTrue(all(params[k] for k in ("joint", "refine", "redraw", "rebuild", "budget")))
+
     def test_collapsed_candidate_preserves_current_path(self):
         row = load(WINDOWS_CATALOG)["案"]
         handle = Mock()
@@ -70,7 +78,12 @@ class JointTests(unittest.TestCase):
             handle = bind(renderer(browser, Path(os.environ["BIMOJI_FONT"])), "案", refs["案"])
             result = optimize(handle, row, 340, 110, goal=99.95, redraw=True)
             metrics = measure(handle, "案", result["paths"])
+            rebuilt = optimize(handle, row, 402, 110, goal=99.95, rebuild=True)
+            checked = measure(handle, "案", rebuilt["paths"])
             browser.close()
+        self.assertEqual(checked["score"], rebuilt["score"])
+        self.assertGreaterEqual(rebuilt["score"], row["score"])
+        self.assertLessEqual(rebuilt["seconds"], 7.3)
         self.assertEqual(metrics["score"], result["score"])
         self.assertGreaterEqual(result["score"], row["score"])
         self.assertLessEqual(result["seconds"], 7.3)
