@@ -7,7 +7,7 @@ from unittest.mock import patch
 from playwright.sync_api import sync_playwright
 
 from floor_checkpoint import verified
-from floor_routes import choose, TARGET
+from floor_routes import choose, targets, TARGET
 from inverse_batch import cohort
 from joint_routes import SEARCH
 from local_score import renderer
@@ -19,6 +19,11 @@ class FloorTests(unittest.TestCase):
     def test_exclude_threshold(self):
         rows = {c: dict(char=c, score=v) for c, v in zip("美口討", [99.49, 99.50, 99.72])}
         self.assertEqual(cohort(rows, 0, TARGET), [rows["美"]])
+
+    def test_higher_goal_starts_with_closest_routes(self):
+        rows = {c: dict(char=c, score=v) for c, v in zip("羽美口討", [99.5, 99.69, 99.70, 99.72])}
+        self.assertEqual(targets(rows, 99.7), [rows["美"], rows["羽"]])
+        self.assertFalse(targets(rows, 99.5))
 
     @patch("floor_routes.check")
     def test_replay_overrides_search_and_falls_back(self, check):
@@ -34,6 +39,9 @@ class FloorTests(unittest.TestCase):
         state = dict(row=row, input=route_id(row), before=row["score"])
         proof = ("討", route_id(row), row["score"])
         self.assertIs(verified(row, state, proof), row)
+        self.assertIs(verified(row, state, None), row)
+        with self.assertRaises(ValueError):
+            verified(row, dict(state, row=dict(row, points=row["points"]-1)), None)
         for bad in [("討", "stale", row["score"]), ("討", proof[1], 0)]:
             with self.assertRaises(ValueError):
                 verified(row, state, bad)

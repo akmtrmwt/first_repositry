@@ -1,14 +1,14 @@
-"""Publish Windows floor improvements only after independent replay."""
+"""Publish Windows floor improvements with optional independent replay."""
 import argparse
 import json
 import shutil
 from pathlib import Path
 
-from floor_routes import TARGET
-from inverse_batch import cohort
+from floor_routes import TARGET, targets
 from inverse_checkpoint import publish
 from site_catalog import DUEL_SPEED, WINDOWS_CATALOG, load, route_id, validate
 from site_routes import estimate
+from optimize_ki import samples
 
 
 def verified(old, state, proof):
@@ -16,25 +16,33 @@ def verified(old, state, proof):
     validate(row)
     c = old["char"]
     if (state["input"] != route_id(old) or state["before"] != old["score"] or
-            row["char"] != c or (c, route_id(row), row["score"]) != proof or
+            row["char"] != c or (proof is not None and (c, route_id(row), row["score"]) != proof) or
+            row["points"] != sum(map(len, samples(row["paths"], DUEL_SPEED, char=c)["strokes"])) or
             row["speed"] != DUEL_SPEED or row["points"] > 500 or row["seconds"] > 9 or
             round(estimate(row["paths"], speed=DUEL_SPEED)[1], 3) != row["seconds"]):
         raise ValueError(f"Inconsistent replay for {c}")
     return row if row["score"] > old["score"] else old
 
 
-def checkpoint(root):
+def checkpoint(root, goal=TARGET, limit=None, local=False):
     original = load(root/"base.jsonl")
-    targets = cohort(original, 0, TARGET)
-    checks = (root/"check").read_text(encoding="utf8").splitlines()
+    rows = targets(original, goal)
+    checks = [None]*len(rows) if local else (root/"check").read_text(encoding="utf8").splitlines()
+    if limit is not None:
+        if not 0 < limit <= len(rows):
+            raise ValueError("Invalid checkpoint size")
+        rows, checks = rows[:limit], checks[:limit]
     current = load(WINDOWS_CATALOG)
     previous = root/"published.jsonl"
     published = load(previous) if previous.exists() else original
     details = []
-    for old, proof in zip(targets, checks, strict=True):
-        c, rid, score = proof.split()
+    for old, proof in zip(rows, checks, strict=True):
+        c = old["char"]
+        if proof is not None:
+            letter, rid, score = proof.split()
+            proof = (letter, rid, float(score))
         state = json.loads((root/f"{old['char']}.json").read_text(encoding="utf8"))
-        chosen = verified(old, state, (c, rid, float(score)))
+        chosen = verified(old, state, proof)
         if current[c] not in (published[c], chosen) or chosen["score"] < current[c]["score"]:
             raise ValueError(f"Catalog changed independently for {c}")
         current[c] = chosen
@@ -44,11 +52,15 @@ def checkpoint(root):
                             route_id=route_id(chosen)))
     if not details:
         return
-    publish(current, details, "windows-floor995", TARGET)
+    publish(current, details, f"windows-floor{round(10*goal)}", goal)
     shutil.copyfile(WINDOWS_CATALOG, previous)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path("runs/floor995"))
-    checkpoint(parser.parse_args().root)
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--goal", type=float, choices=(99.50, 99.70), default=TARGET)
+    parser.add_argument("--limit", type=int)
+    parser.add_argument("--local", action="store_true", help="Use the local score recorded during search")
+    args = parser.parse_args()
+    checkpoint(args.root or Path(f"runs/floor{round(10*args.goal)}"), args.goal, args.limit, args.local)

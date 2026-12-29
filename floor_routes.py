@@ -15,6 +15,13 @@ from windows_routes import pack
 TARGET = 99.50
 
 
+def targets(rows, goal):
+    ordered = cohort(rows, 0, goal)
+    if goal > TARGET:
+        ordered.sort(key=lambda r: -r["score"])
+    return ordered
+
+
 def choose(handle, old, candidates):
     for cand in reversed(candidates):
         if cand["value"] < old["score"] - .05:
@@ -35,8 +42,8 @@ def improve(task):
         if state["input"] != route_id(base) or state["before"] != base["score"]:
             raise ValueError(char)
     best = state["row"]
-    stage = f"{args.stage}-{args.seed}-{args.rounds}-{args.passes}-{args.align}"
-    if best["score"] >= TARGET or stage in state["stages"]:
+    stage = f"{args.goal}-{args.stage}-{args.seed}-{args.rounds}-{args.passes}-{args.align}"
+    if best["score"] >= args.goal or stage in state["stages"]:
         return char, base["score"], best["score"]
     ref = json.loads(args.custom.read_text()) if j.uses_custom_model(base) else j.models[char]
     options = ([best["paths"]] if args.stage in ("local", "align", "local2") else
@@ -45,7 +52,7 @@ def improve(task):
         raise ValueError(f"No feasible seeds for {char}")
     result = json.loads(fast.runner.evaluate("(f,d)=>f(d)", json.dumps(dict(
         char=char, ref=pack(ref), speed=DUEL_SPEED, options=options, seed=args.seed,
-        rounds=args.rounds, passes=args.passes, continuous=True, target=TARGET,
+        rounds=args.rounds, passes=args.passes, continuous=True, target=args.goal,
         align=args.align if args.stage in ("align", "retrace") else 0))))
     h = j.bind(j.render, char, ref)
     try:
@@ -62,7 +69,8 @@ def improve(task):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--out", type=Path, default=Path("runs/floor995"))
+    p.add_argument("--out", type=Path)
+    p.add_argument("--goal", type=float, choices=(99.50, 99.70), default=TARGET)
     p.add_argument("--custom", type=Path)
     p.add_argument("--passes", type=int, default=18)
     p.add_argument("--rounds", type=int, default=160)
@@ -74,11 +82,13 @@ if __name__ == "__main__":
     args = p.parse_args()
     if min(args.workers, args.rounds, args.passes, args.align) < 1:
         p.error("workers, passes, align and rounds must be positive")
+    if args.out is None:
+        args.out = Path(f"runs/floor{round(10*args.goal)}")
     args.out.mkdir(exist_ok=True, parents=True)
     snapshot = args.out/"base.jsonl"
     if not snapshot.exists():
         shutil.copyfile(WINDOWS_CATALOG, snapshot)
-    rows = cohort(load(snapshot), 0, TARGET)
+    rows = targets(load(snapshot), args.goal)
     if args.chars:
         rows = [r for r in rows if r["char"] in args.chars]
     if any(j.uses_custom_model(r) for r in rows) and not args.custom:

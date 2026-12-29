@@ -76,7 +76,7 @@ def publish(live, details, name, goal):
                  gain=round(row["score"]-float(d["before"]), 2))
     scores = [r["score"] for r in live.values()]
     summary = (f"Windows用の全{len(scores):,}字で平均{mean(scores):.3f}点、最低{min(scores):.2f}点、"
-               f"99.50点以上は{sum(v>=99.5 for v in scores)}字です。")
+               f"99.50点以上は{sum(v>=99.5 for v in scores):,}字です。")
     readme = Path("README.md")
     text = re.sub("Windows用の全1,068字で平均.*?字です。", summary, readme.read_text(encoding="utf8"))
     if "windows-inverse990.csv" not in text:
