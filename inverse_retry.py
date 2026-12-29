@@ -7,7 +7,7 @@ import time
 from inverse_batch import cohort, seeds
 import joint_routes as j
 from auto_pass import check
-from site_catalog import DUEL_SPEED, load
+from site_catalog import DUEL_SPEED, load, route_id
 
 
 def rescue(h, char, ref, state, passes):
@@ -32,7 +32,14 @@ def rescue(h, char, ref, state, passes):
         if best["score"] >= 99.70:
             break
     history = [first, best["score"]]
-    print(char, "connected", state["row"]["score"], best["score"], flush=True)
+    updated = dict(state, span=span, tolerance=tol)
+    return polish(h, char, updated, best, history, passes)
+
+
+def polish(h, char, state, best, history, passes):
+    params = dict(char=char, timed=True, cells=True, plateau=True, budget=True,
+                  fine=True, diverse=True, speed=DUEL_SPEED, limit=9)
+    print(char, "restart", state["row"]["score"], best["score"], flush=True)
     for i in range(passes):
         if best["score"] >= 99.70:
             break
@@ -44,35 +51,51 @@ def rescue(h, char, ref, state, passes):
             if trial and trial["score"] > best["score"]:
                 best = trial
         history.append(best["score"])
-    return dict(state, row=best, span=span, tolerance=tol, history=history)
+    return dict(state, row=best, history=history)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--source", type=Path, default=Path("runs/inv101"))
-    p.add_argument("--out", type=Path, default=Path("runs/inv101-retry1"))
+    p.add_argument("--out", type=Path)
     p.add_argument("--passes", type=int, default=14)
     p.add_argument("--follow", action="store_true")
+    p.add_argument("--chars")
+    p.add_argument("--near", action="store_true", help="Continue traces at 99.65–99.69")
     args = p.parse_args()
+    if args.out is None:
+        args.out = Path("runs/inv101-near" if args.near else "runs/inv101-retry1")
+    if args.source.resolve() == args.out.resolve():
+        p.error("Use a separate output folder")
     args.out.mkdir(exist_ok=True, parents=True)
     rows = cohort(load(args.source/"base.jsonl"))
     j.init(Path("runs/model.woff2"), Path("runs/windows/refs.zip"))
     try:
         for base in rows:
             c = base["char"]
+            if args.chars and c not in args.chars:
+                continue
             src = args.source/f"{c}.json"
             dst = args.out/src.name
             while args.follow and not src.is_file():
-                if "Traceback" in (args.source/"err").read_text():
+                err = args.source/"err"
+                if err.exists() and "Traceback" in err.read_text():
                     raise RuntimeError("initial search stopped")
                 time.sleep(2)
             if not src.is_file() or dst.exists():
                 continue
             d = json.loads(src.read_text(encoding="utf8"))
-            if d["row"]["score"] < 99.30:
+            if d["input"] != route_id(base) or d["row"]["char"] != c:
+                raise ValueError(f"Input changed for {c}")
+            score = d["row"]["score"]
+            eligible = 99.65 <= score < 99.70 if args.near else score < 99.30
+            if eligible:
                 h = j.bind(j.render, c, j.models[c])
                 try:
-                    d = rescue(h, c, j.models[c], d, args.passes)
+                    if args.near:
+                        d = polish(h, c, d, d["row"], list(d["history"]), args.passes)
+                    else:
+                        d = rescue(h, c, j.models[c], d, args.passes)
                 finally:
                     h.dispose()
                 print(c, "final", d["row"]["score"], flush=True)

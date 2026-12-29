@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 import multiprocessing
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -10,7 +11,7 @@ import numpy as np
 import joint_routes as j
 from auto_pass import check
 from inverse_ri import project
-from site_catalog import DUEL_SPEED, load, route_id
+from site_catalog import DUEL_SPEED, WINDOWS_CATALOG, load, route_id
 from site_routes import reduce_line
 from skeleton import thin
 
@@ -35,14 +36,24 @@ def compact(paths, tolerance):
     return result
 
 
-def seeds(ref):
+# First try exact pixel centers. The alternate settings change how many
+# intermediate knots are kept and the margin for the round brush caps.
+PRESETS = {
+    "standard": (171, 189, 4.15, (0, .01, .22, .42, .7), 68200),
+    "compact": (171, 189, 3.95, (.33, .51, .7), 73500),
+    "wide": (166, 188, 4.35, (.52, .71, .9), 78100),
+}
+
+
+def seeds(ref, preset="standard"):
+    start, stop, margin, tolerances, _ = PRESETS[preset]
     mask = thin(np.array(ref["pixels"]).reshape(128, 128)/255)
     bounds = np.asarray(ref["bounds"])
-    for span in range(171, 189):
+    for span in range(start, stop):
         box = np.rint(bounds*span/max(bounds)).astype(int)
         center = np.floor(128-box/2)+box/2
-        paths = project(mask, box, center, True)
-        for tolerance in (0, .01, .22, .42, .7):
+        paths = project(mask, box, center, True, margin=margin)
+        for tolerance in tolerances:
             lines = compact(paths, tolerance)
             points = sum(1+sum(math.ceil(math.dist(a,b)*3.44/7)
                               for a,b in zip(line,line[1:])) for line in lines)
@@ -65,7 +76,7 @@ def optimize(task):
     ref = j.models[char]
     h = j.bind(j.render, char, ref)
     try:
-        options = list(seeds(ref))
+        options = list(seeds(ref, args.preset))
         if not options:
             raise ValueError(f"No feasible span for {char}")
         rank = h.evaluate("""(render, data) => {
@@ -88,14 +99,15 @@ def optimize(task):
             paths = h.evaluate(j.SEARCH, dict(char=char, paths=best["paths"], timed=True,
                 cells=True, plateau=True, budget=True, fine=True, joint=True, diverse=True,
                 refine=True, redraw=True, rebuild=i%3==2, coupled=i%2==0,
-                variant=68200+i, speed=DUEL_SPEED, rounds=args.rounds, limit=9, goal=.9995))
+                variant=PRESETS[args.preset][-1]+i, wide=args.preset != 'standard',
+                speed=DUEL_SPEED, rounds=args.rounds, limit=9, goal=.9995))
             if paths != best["paths"]:
                 trial = check(h, char, paths)
                 if trial and trial["score"] > best["score"]:
                     best = trial
             history.append(best["score"])
         state = dict(input=route_id(base), before=base["score"], row=best, history=history,
-                     span=span, tolerance=tolerance, candidates=len(options))
+                     span=span, tolerance=tolerance, candidates=len(options), preset=args.preset)
         tmp = file.with_suffix(".tmp")
         tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")
         tmp.replace(file)
@@ -111,8 +123,15 @@ if __name__ == "__main__":
     p.add_argument("--passes", type=int, default=16)
     p.add_argument("--rounds", type=int, default=360)
     p.add_argument("--chars")
+    p.add_argument("--preset", choices=PRESETS, default="standard")
     args = p.parse_args()
-    rows = cohort(load(args.out/"base.jsonl"))
+    if min(args.workers, args.passes, args.rounds) < 1:
+        p.error("workers, passes and rounds must be positive")
+    args.out.mkdir(parents=True, exist_ok=True)
+    snapshot = args.out/"base.jsonl"
+    if not snapshot.exists():
+        shutil.copyfile(WINDOWS_CATALOG, snapshot)
+    rows = cohort(load(snapshot))
     if args.chars:
         rows = [r for r in rows if r["char"] in args.chars]
     with multiprocessing.Pool(args.workers, initializer=j.init,

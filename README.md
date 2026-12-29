@@ -130,7 +130,7 @@ Windows の `duel.py` は [Windows向け経路](profiles/site-windows.jsonl) を
 [Windowsでの予測得点一覧](docs/windows-scores.csv) の before と after は同じWindowsのお手本で採点した最適化前後の値です。
 ほかのOSでは従来の `profiles/site.jsonl` を使います。`audit_duel.py --current` も同じ基準です。
 
-[中心線の逆算と検証結果](docs/windows-9995.md) ではWindows基準のローカル予測で13字が99.95点に達しました。[全国対戦ルール5](docs/windows-rules5.md) で[複数の線を同時調整](docs/windows-joint.md)した後、[区画別探索と99点未満の再調整](docs/windows-dual.md)を実施しました。Windows用の全1,068字で平均99.459点、最低99.16点、99.50点以上は571字です。[99.50点を目指す一巡の記録](docs/windows-pass995.md)と[達成・未達の比較](docs/windows-gap995.md)も参照できます。[99.45〜99.49点の集中探索](docs/windows-focus997.csv)も掲載しています。[99.30点未満の改善記録](docs/windows-min993.csv)を掲載しています。[逆算方式の101字の結果](docs/windows-inverse101.csv)も参照してください。目標点は `--goal` で変更できます。通常の対戦では計算済みの経路を読み込むため、再探索は不要です。
+[中心線の逆算と検証結果](docs/windows-9995.md) ではWindows基準のローカル予測で13字が99.95点に達しました。[全国対戦ルール5](docs/windows-rules5.md) で[複数の線を同時調整](docs/windows-joint.md)した後、[区画別探索と99点未満の再調整](docs/windows-dual.md)を実施しました。Windows用の全1,068字で平均99.459点、最低99.16点、99.50点以上は571字です。[99.50点を目指す一巡の記録](docs/windows-pass995.md)と[達成・未達の比較](docs/windows-gap995.md)も参照できます。[99.45〜99.49点の集中探索](docs/windows-focus997.csv)も掲載しています。[99.30点未満の改善記録](docs/windows-min993.csv)を掲載しています。[逆算方式の101字の結果](docs/windows-inverse101.md)も参照してください。目標点は `--goal` で変更できます。通常の対戦では計算済みの経路を読み込むため、再探索は不要です。
 
 ## Windowsのお手本で全字を再採点・最適化（任意）
 
