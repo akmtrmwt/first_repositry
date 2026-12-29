@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, diverse=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, diverse=false, graph=null}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -124,7 +124,7 @@
             dirty.fill(0);
             for (const p of anchor.active) if (!mask[p])
                 for (const m of disk) dirty[p+m[0]]=1;
-            for (const p of active) if (!anchor.skeleton[p])
+            for (const p of active) if (!anchor.thinMask[p])
                 for (const m of disk) dirty[p+m[0]]=1;
         }
         const moments=diverse && joint && !anchor && image!==ref ? new Int32Array(size*3) : null;
@@ -152,7 +152,7 @@
                 }
         }
         for (const b of bars) b.width=b.right-b.left;
-        return {original,parts,length,points,active,moments,skeleton:mask,grid:grid.map(v=>v/length),persistent,
+        return {original,parts,length,points,active,moments,thinMask:mask,grid:grid.map(v=>v/length),persistent,
             counts:timed && crossings(image.pixels),
             bars:bars.filter(b=>b.width>=30 && b.n>.45*b.width).sort((a,b)=>a.h-b.h || a.width-b.width)};
     }
@@ -568,7 +568,7 @@
             const factor=fixedPaper && char==="非" ? centralGapFactor(path.pixels) : 1;
             const value=factor*(1-loss-split)*(1-wobble)/(1+penalty(positionLoss))/(1+penalty(sizeLoss));
             return {lines,parts,path,extra,value,offset,scale,active,grid,points,disagreement,
-                moments:result.moments,skeleton:result.skeleton,layoutLoss:result.layoutLoss};
+                moments:result.moments,thinMask:result.thinMask,layoutLoss:result.layoutLoss};
         }
         return {lines,parts,path,extra,value:(1-loss)*(1-wobble)-.055*extra};
     }
@@ -1100,7 +1100,7 @@
     }
     // Approximate the joint effect of many edits on independent spans. Grid
     // deltas are additive only locally, so render every finalist again.
-    function combine(state) {
+    function combine(state, propose=null) {
         const pool=[], seen=new Set(), n=state.lines.length;
         const base=state.grid.map((v,k)=>v-target.grid[k]);
         let winner=state;
@@ -1109,7 +1109,7 @@
                 (candidate.layoutLoss<state.layoutLoss && candidate.disagreement<state.disagreement));
         }
         for (let step=0;step<rounds;step++) {
-            const trial=priority && step%7<4 ? cellMove(state,step) :
+            const trial=propose ? propose(step) : priority && step%7<4 ? cellMove(state,step) :
                 coupled && step%4===0 ? spanMove(state) :
                 guides && step%4===0 ? guideMove(state) :
                 rebuild && step%2===0 ? rebuildStroke(state) :
@@ -1237,6 +1237,69 @@
             }
         }
         return winner;
+    }
+    // Match reference edges to rendered centerline pixels in the same
+    // aspect-corrected space as agreementLoss. Keep knot ownership fixed
+    // for one sweep, then re-estimate it on the next full replay.
+    if (graph) {
+        const owners=new Map();
+        graph.groups.forEach((g,k)=>g.forEach((p,i)=>owners.set(p,{k,i})));
+        const groups=graph.groups.map(()=>[]);
+        const pts=best.points, refPts=target.points;
+        const unit=Math.max(...best.path.bounds)/104/2.56;
+        const stretch=[0,1].map(k=>Math.min(1.28,Math.max(1/1.28,
+            ratio(ref.bounds,k)/ratio(best.path.bounds,k))));
+        const matches=best.active.map((p,i)=>{
+            let nearest=-1, cost=100;
+            for (let j=0;j<refPts.length;j+=5) {
+                const dx=refPts[j]-pts[5*i],dy=refPts[j+1]-pts[5*i+1];
+                const d=dx*dx+dy*dy+25*((refPts[j+2]-pts[5*i+2])**2+
+                    (refPts[j+3]-pts[5*i+3])**2);
+                if (d<cost) {cost=d; nearest=j;}
+            }
+            const owner=owners.get(target.active[nearest/5]);
+            const pos=[0,1].map(k=>(best.path.origin[k]+best.path.bounds[k]/2)/2.56+
+                ((pts[5*i+k]-39)/stretch[k]+.5)*unit);
+            const delta=[0,1].map(k=>(refPts[nearest+k]-pts[5*i+k])*unit/stretch[k]);
+            return {owner,pos,delta};
+        });
+        paths.forEach((line,l)=>line.forEach(([x,y],m)=>{
+            let distance=25, match;
+            for (const r of matches) {
+                const d=(x-r.pos[0])**2+(y-r.pos[1])**2;
+                if (d<distance) { distance=d; match=r; }
+            }
+            if (match?.owner) groups[match.owner.k].push({l,m,...match.owner,delta:match.delta});
+        }));
+        const active=groups.filter(g=>g.length);
+        if (!active.length) return paths;
+        function propose(step) {
+            const g=active[step%active.length], epoch=Math.floor(step/active.length);
+            const edge=graph.kind==="edge";
+            const pivot=g[Math.floor(random()*g.length)], center=pivot.i;
+            const radius=joint ? 1+random()**2*15 : edge && epoch%3 ? 4+random()*18 : Infinity;
+            const gain=epoch===0 ? 1 : random()*.85;
+            const angle=random()*Math.PI*2, size=epoch===0 ? 0 : .03+random()**2*.52;
+            const offset=[Math.cos(angle)*size,Math.sin(angle)*size];
+            const trial=best.lines.slice();
+            const mean=[0,1].map(k=>g.reduce((v,r)=>v+r.delta[k],0)/g.length);
+            for (const {l,m,i,delta} of g) {
+                if (joint && l!==pivot.l) continue;
+                const w=Math.max(0,1-Math.abs(i-center)/radius);
+                if (!w) continue;
+                if (trial[l]===best.lines[l]) trial[l]=trial[l].slice();
+                trial[l][m]=trial[l][m].map((v,k)=>round(v+w*(offset[k]+gain*(edge?delta:mean)[k])));
+            }
+            return trial;
+        }
+        if (joint) return combine(best,propose).lines;
+        for (let step=0;step<rounds && best.value<goal;step++) {
+            const trial=propose(step);
+            if (!trial.every(validEdit)) continue;
+            const next=evaluate(trial,best.value);
+            if (next.value>best.value) best=next;
+        }
+        return best.lines;
     }
     if (joint) return combine(best).lines;
     for (let step=0;step<rounds;step++) {

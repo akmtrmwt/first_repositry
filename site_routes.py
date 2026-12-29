@@ -19,9 +19,9 @@ from site_catalog import CHARS, TIMED_WIDTH, MAX_ROUTE_SPEED, check_font, route_
 from skeleton import thin
 
 
-def chains(mask):
-    """Split the skeleton at branch points, then join through straight crossings."""
-    dots = set(zip(*np.nonzero(thin(mask).T)))
+def skeleton_edges(pixels):
+    """Trace maximal chains without merging across a junction, including cycles."""
+    dots = set(zip(*np.nonzero(pixels.T)))
     edges = {}
     for x, y in dots:
         edges[x, y] = {(x+i, y+j) for i in (-1, 0, 1) for j in (-1, 0, 1)
@@ -41,6 +41,12 @@ def chains(mask):
                 if b in nodes:
                     break
             lines.append(line)
+    return lines
+
+
+def chains(mask):
+    """Split the skeleton at branch points, then join through straight crossings."""
+    lines = skeleton_edges(thin(mask))
     # Collapse short links between junctions so both axes of a cross can continue.
     junctions = {}
     for line in lines:
