@@ -7,11 +7,12 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
+from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout, sync_playwright
 
 from audit_duel import match_summary
 from draw import SITE, draw
-from duel_history import data_dir, history, new_match, save
+from duel_history import data_dir, history, new_match, save, summary
+from watch_ratings import INTERVAL, fetch, snapshot
 from site_catalog import duel_catalog, load, route_id
 
 DUEL = SITE + "#duel"
@@ -133,11 +134,66 @@ def lobby(page, rated=None):
           "配信版", version(page) or "不明", flush=True)
 
 
-def enter_match(page, rows, report, rated, stopping):
+def rival_rating(raw, name):
+    board = snapshot(raw, int(time.time()))
+    ratings = [p["rating"] for p in board["players"].values() if p["name"] == name]
+    if not ratings:
+        raise ValueError("指定名がTOP100にありません")
+    return board["month"], max(ratings)
+
+
+class RatingGoal:
+    def __init__(self, name, wait=False):
+        self.name = name
+        self.wait = wait
+        self.month = None
+        self.expected = None
+
+    def allow(self, page, stopping):
+        while not stopping():
+            if page.url != DUEL:
+                return False
+            try:
+                status = page.locator(".brush-rating")
+                mine = int(status.locator("strong").inner_text().strip())
+                if "初期値" in status.inner_text():
+                    raise SystemExit("対戦履歴のないプロフィールのため申し込みません")
+                if self.expected is not None and mine != self.expected:
+                    raise ValueError("直前の試合結果とレートが一致しません")
+                month, rival = rival_rating(fetch(page.context), self.name)
+                page.bring_to_front()
+                if self.month is not None and self.month != month:
+                    raise SystemExit("月が変わったため連戦を終了します")
+                self.month = month
+                print(f"自分 {mine} / {self.name} {rival}", flush=True)
+                if mine <= rival:
+                    self.wait = False
+                    return True
+                if not self.wait:
+                    print("相手のレートを超えたため次の試合には申し込みません", flush=True)
+                    return False
+                print("自分がリード中。10分後に再確認します", flush=True)
+                delay = INTERVAL
+            except (Error, ValueError, KeyError, TypeError, AttributeError) as exc:
+                print("レートを確認できないため60秒後に再確認します", str(exc)[:120], flush=True)
+                delay = 60
+            for _ in range(delay*4):
+                if stopping() or page.url != DUEL:
+                    return False
+                page.wait_for_timeout(250)
+            if stopping():
+                return False
+            lobby(page, True)
+        return False
+
+
+def enter_match(page, rows, report, rated, stopping, goal=None):
     for attempt in range(2):
         if page.url != DUEL or report["rounds"]:
             raise SystemExit("対戦の状態を確認できないため再申込を停止しました")
-        if rating_box(page).is_checked() != rated:
+        if attempt and goal and not goal.allow(page, stopping):
+            return None
+        if page.url != DUEL or rating_box(page).is_checked() != rated:
             raise SystemExit("画面の対戦モードが指定と異なるため申し込みません")
         build = version(page)
         report.setdefault("builds", []).append(build)
@@ -176,7 +232,7 @@ def set_name(page, name):
 
 
 def session(page, rows, root, *, series=False, show=False, name=None, rated=True,
-            matches=None, stopping=lambda: False):
+            matches=None, stopping=lambda: False, goal=None):
     page.set_default_timeout(8000)
     lobby(page, rated)
     if show:
@@ -187,10 +243,12 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
     while not stopping():
         if page.url != DUEL:
             raise SystemExit("全国対戦画面から移動したため停止しました")
+        if goal and not goal.allow(page, stopping):
+            return
         folder = new_match(root)
         report = dict(start=datetime.now().astimezone().isoformat(), rated=rated, rounds=[])
         try:
-            result = enter_match(page, rows, report, rated, stopping)
+            result = enter_match(page, rows, report, rated, stopping, goal)
             if result is None:
                 report["error"] = "申込前に停止"
                 return
@@ -220,7 +278,14 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
         completed += 1
         if completed == matches or stopping():
             return
-        print(f"{completed}試合完了。5秒後に次のレート戦へ進みます。終了は Ctrl+C", flush=True)
+        if goal:
+            row = summary(report)
+            if not row or not row["after"]:
+                raise SystemExit("試合後のレートが不明のため連戦を終了します")
+            goal.expected = int(row["after"])
+            print(f"{completed}試合完了。5秒後にレートを再確認します", flush=True)
+        else:
+            print(f"{completed}試合完了。5秒後に次のレート戦へ進みます。終了は Ctrl+C", flush=True)
         for _ in range(20):
             page.wait_for_timeout(250)
             if stopping() or page.url != DUEL:
@@ -228,7 +293,7 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
         lobby(page, rated)
 
 
-def run_series(page, rows, root, name, matches):
+def run_series(page, rows, root, name, matches, goal=None):
     stop = False
 
     def request_stop(signum, frame):
@@ -239,7 +304,7 @@ def run_series(page, rows, root, name, matches):
     previous = signal.signal(signal.SIGINT, request_stop)
     try:
         session(page, rows, root, series=True, show=True, name=name,
-                matches=matches, stopping=lambda: stop)
+                matches=matches, stopping=lambda: stop, goal=goal)
     finally:
         signal.signal(signal.SIGINT, previous)
 
@@ -256,7 +321,14 @@ def main():
     parser.add_argument("--name", help="試合終了後に保存する月間ランキング名")
     parser.add_argument("--show", action="store_true")
     parser.add_argument("--catalog", type=Path, help="再採点済みの全字カタログ")
+    parser.add_argument("--until-above", metavar="相手名", help="指定名の最高レートを超えたら連戦を終了")
+    parser.add_argument("--wait-overtake", action="store_true", help="開始時にリードしていれば同点以下まで待機")
     args = parser.parse_args()
+    if args.until_above is not None and (not args.series or not args.until_above.strip()):
+        parser.error("--until-above は --series と空でない相手名を指定してください")
+    if args.wait_overtake and not args.until_above:
+        parser.error("--wait-overtake には --until-above が必要です")
+    goal = RatingGoal(args.until_above, args.wait_overtake) if args.until_above else None
     if args.matches is not None and (not args.series or args.matches < 1):
         parser.error("--matches は --series と一緒に1以上の整数で指定してください")
     root = data_dir()
@@ -285,7 +357,7 @@ def main():
                 print("対戦申込は行っていません")
                 return
             if args.series:
-                return run_series(page, rows, root, args.name, args.matches)
+                return run_series(page, rows, root, args.name, args.matches, goal)
             session(page, rows, root, show=show, name=args.name,
                     rated=not args.practice_once)
         finally:
