@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -828,8 +828,6 @@
         pair[winner.i]=winner.line;
         return pair;
     }
-    // Approximate the joint effect of many edits on distinct strokes. Grid
-    // deltas are additive only locally, so render every finalist again.
     // Nudge a single point, including the interior of a long segment.
     function microMove(state, step) {
         const trial=state.lines.slice();
@@ -850,12 +848,59 @@
         return line.every(p=>p.every(v=>v>0 && v<100)) &&
             line.some(p=>Math.hypot(p[0]-line[0][0],p[1]-line[0][1])>=.25);
     }
+    // Rebuild part of a segment along a missing local reference tangent.
+    function bendMove(state) {
+        const {lines,path}=state;
+        if (!state.hints) {
+            const drawn=new Set(state.active);
+            const scale=Math.max(...path.bounds)/104/2.56;
+            state.hints=[];
+            for (let i=0;i<target.active.length;i++) {
+                if (drawn.has(target.active[i])) continue;
+                const angle=.5*Math.atan2(target.points[5*i+3],target.points[5*i+2]);
+                const [x,y]=[0,1].map(k=>(path.origin[k]+path.bounds[k]/2)/2.56+
+                    ((target.points[5*i+k]-39)/Math.min(1.28,Math.max(1/1.28,ratio(ref.bounds,k)/ratio(path.bounds,k)))+.5)*scale);
+                const u=Math.cos(angle),v=Math.sin(angle);
+                const opts=[];
+                lines.forEach((line,l)=>{
+                    for (let j=1;j<line.length;j++) {
+                        const [a,b]=line[j-1], dx=line[j][0]-a,dy=line[j][1]-b;
+                        const len=Math.hypot(dx,dy);
+                        if (len<1.6 || Math.abs(dx*u+dy*v)<.72*len) continue;
+                        const t=Math.min(1,Math.max(0,((x-a)*dx+(y-b)*dy)/(len*len)));
+                        if ((x-a-t*dx)**2+(y-b-t*dy)**2<3.6)
+                            opts.push({l,j,a,b,dx,dy,len,t,sign:Math.sign(dx*u+dy*v)});
+                    }
+                });
+                if (opts.length) state.hints.push({x,y,u,v,opts});
+            }
+        }
+        if (!state.hints.length) return null;
+        const {x,y,u,v,opts}=state.hints[Math.floor(random()*state.hints.length)];
+        const {l,j,a,b,dx,dy,len,t,sign}=opts[Math.floor(random()*opts.length)];
+        const trial=lines.slice(),line=trial[l]=lines[l].slice();
+        const r=Math.min(.5+random()*1.8,len*.35);
+        const offset=(random()-.5)*1.3, strength=.25+.8*random();
+        const start=t*len<r ? j-1 : j;
+        const end=(1-t)*len<r ? j+1 : j;
+        const points=[];
+        for (const along of [-r,r]) {
+            const s=Math.min(1,Math.max(0,t+along/len));
+            const px=a+s*dx,py=b+s*dy;
+            points.push([round(px+strength*(x+sign*along*u-offset*v-px)),
+                         round(py+strength*(y+sign*along*v+offset*u-py))]);
+        }
+        line.splice(start,end-start,...points);
+        return trial;
+    }
+    // Approximate the joint effect of many edits on independent spans. Grid
+    // deltas are additive only locally, so render every finalist again.
     function combine(state) {
         const pool=[], seen=new Set(), n=state.lines.length;
         const base=state.grid.map((v,k)=>v-target.grid[k]);
         let winner=state;
         for (let step=0;step<rounds;step++) {
-            const trial=refine && step%4===3 ? microMove(state,step) :
+            const trial=redraw && step%5<2 ? bendMove(state) : refine && step%4===3 ? microMove(state,step) :
                 step%3===0 ? mismatchMove(state,step>>1) :
                 step%3===1 ? cellMove(state,step) : guidedMove(state,step);
             if (!trial || trial.length<n || trial.length>n+1) continue;
@@ -875,7 +920,12 @@
             if (seen.has(key)) continue;
             seen.add(key);
             const px=trial[index].find((p,j)=>p!==state.lines[index]?.[j]) ?? trial[index][0];
-            pool.push({index,line:trial[index],delta,loss:next.disagreement-state.disagreement,px});
+            const line=trial[index], original=state.lines[index]||[];
+            let left=0,right=0;
+            while (left<original.length && original[left]===line[left]) left++;
+            while (right<original.length-left && original.at(-1-right)===line.at(-1-right)) right++;
+            pool.push({index,line,delta,loss:next.disagreement-state.disagreement,px,
+                left,end:original.length-right,insert:line.slice(left,line.length-right)});
         }
         if (pool.length<2) return winner;
         function cost(grid,loss) {
@@ -891,7 +941,18 @@
             const steps=pool.length*16;
             for (let t=0;t<steps;t++) {
                 const edit=pool[Math.floor(random()*pool.length)];
-                const slot=edit.index===n ? edit : edit.index;
+                // A folded line can have several independent edits. Reserve short
+                // spans and forbid overlaps in the original index space.
+                const slot=edit.index===n ? edit : redraw ? edit.index*10000+Math.floor(edit.left/3) : edit.index;
+                if (redraw && edit.index<n) {
+                    let clash=false;
+                    for (const [k,e] of chosen) {
+                        if (k!==slot && e.index===edit.index && edit.left<=e.end+1 && e.left<=edit.end+1) {
+                            clash=true; break;
+                        }
+                    }
+                    if (clash) continue;
+                }
                 if (run%2 && !chosen.has(slot)) {
                     let conflict=false;
                     for (const other of chosen.values()) {
@@ -916,10 +977,16 @@
                 }
             }
             const trial=state.lines.slice();
+            if (redraw) edits.sort((a,b)=>b.left-a.left);
             for (const e of edits) {
                 if (e.index===n) trial.push(e.line);
-                else trial[e.index]=e.line;
+                else if (!redraw) trial[e.index]=e.line;
+                else {
+                    if (trial[e.index]===state.lines[e.index]) trial[e.index]=trial[e.index].slice();
+                    trial[e.index].splice(e.left,e.end-e.left,...e.insert);
+                }
             }
+            if (redraw && !trial.every(validEdit)) continue;
             const next=evaluate(trial,winner.value);
             if (next.value>winner.value) winner=next;
             if (winner.value>=goal) break;

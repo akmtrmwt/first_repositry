@@ -17,12 +17,12 @@ from site_catalog import WINDOWS_CATALOG, load, route_id, validate
 from windows_routes import bind, read_refs, save, uses_custom_model
 
 
-def optimize(handle, row, variant, rounds, goal=99.5, refine=False):
+def optimize(handle, row, variant, rounds, goal=99.5, refine=False, redraw=False):
     if row["score"] >= goal or uses_custom_model(row):
         return row
     paths = handle.evaluate(SEARCH, dict(char=row["char"], paths=row["paths"],
         fine=True, cells=True, timed=True, budget=True, joint=True, plateau=True,
-        rounds=rounds, variant=variant, goal=goal/100, refine=refine))
+        rounds=rounds, variant=variant, goal=goal/100, refine=refine or redraw, redraw=redraw))
     # An endpoint move can collapse a short stroke. Keep the original
     # instead of aborting a batch or accepting an unplayable candidate.
     try:
@@ -41,11 +41,11 @@ def init(font, refs):
 
 
 def work(task):
-    row, variant, rounds, goal, refine = task
+    row, variant, rounds, goal, refine, redraw = task
     char = row["char"]
     handle = bind(render, char, models[char])
     try:
-        best = optimize(handle, row, variant, rounds, goal, refine)
+        best = optimize(handle, row, variant, rounds, goal, refine, redraw)
         return best
     finally:
         handle.dispose()
@@ -77,6 +77,8 @@ def main():
     parser.add_argument("--band", type=float, nargs=2, metavar=("LOW", "HIGH"),
                         help="初期得点がLOW以上HIGH未満の文字を対象にする")
     parser.add_argument("--chars", help="指定した文字の中から対象を選ぶ")
+    parser.add_argument("--redraw", action="store_true",
+                        help="参照線の向きから部分的に引き直し、同じ線の離れた区間を同時に調整する")
     args = parser.parse_args()
     low, high = args.band or (0, args.goal)
     if not 0 <= low < high <= args.goal:
@@ -95,6 +97,8 @@ def main():
                     catalog=hashlib.sha256(args.catalog.read_bytes()).hexdigest(),
                     refs=hashlib.sha256(args.refs.read_bytes()).hexdigest(),
                     search=hashlib.sha256(SEARCH.encode()).hexdigest())
+    if args.redraw:
+        settings["redraw"] = True
     if args.chars is not None:
         settings["chars"] = sorted(set(args.chars))
     if args.band:
@@ -117,7 +121,7 @@ def main():
                     continue
                 path = folder / (c+".json")
                 if not path.exists():
-                    todo.append((rows[c],variant,args.rounds,args.goal,args.refine))
+                    todo.append((rows[c],variant,args.rounds,args.goal,args.refine,args.redraw))
                     continue
                 data = json.loads(path.read_text(encoding="utf8"))
                 if data["input"] != route_id(rows[c]) or data["row"]["char"] != c:

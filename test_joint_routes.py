@@ -33,6 +33,14 @@ class JointTests(unittest.TestCase):
         for c in "一氏":
             self.assertIs(optimize(None, rows[c], 240, 100), rows[c])
 
+    def test_redraw_enables_refinement(self):
+        row = load(WINDOWS_CATALOG)["案"]
+        handle = Mock()
+        handle.evaluate.return_value = row["paths"]
+        self.assertIs(optimize(handle, row, 340, 300, goal=99.95, redraw=True), row)
+        params = handle.evaluate.call_args.args[1]
+        self.assertTrue(params["redraw"] and params["refine"])
+
     def test_collapsed_candidate_preserves_current_path(self):
         row = load(WINDOWS_CATALOG)["案"]
         handle = Mock()
@@ -60,7 +68,7 @@ class JointTests(unittest.TestCase):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
             handle = bind(renderer(browser, Path(os.environ["BIMOJI_FONT"])), "案", refs["案"])
-            result = optimize(handle, row, 300, 110, goal=99.95, refine=True)
+            result = optimize(handle, row, 340, 110, goal=99.95, redraw=True)
             metrics = measure(handle, "案", result["paths"])
             browser.close()
         self.assertEqual(metrics["score"], result["score"])
