@@ -28,7 +28,7 @@ class RatingWatchTests(unittest.TestCase):
         self.assertFalse(compare([start], snapshot(board(1900), 1200)))
         self.assertFalse(compare([start], snapshot(board(1900, "2027-01"), 600)))
         raw = board(2000)
-        raw["top"][0]["ref"] = "new"
+        raw["top"][0].update(ref="new", name="初参加")
         self.assertFalse(compare([start], snapshot(raw, 600)))
 
     def test_hourly_no_repeat(self):
@@ -36,6 +36,21 @@ class RatingWatchTests(unittest.TestCase):
         current = snapshot(board(1820), 3600)
         self.assertEqual(len(compare(history, current)), 1)
         self.assertFalse(compare(history+[current], snapshot(board(1840), 4200)))
+
+    def test_rotating_refs_are_marked_as_tentative(self):
+        history = []
+        for i, rating in enumerate([3229, 3229, 3245, 3300, 3353, 3409, 3449]):
+            raw = board(rating)
+            raw["top"][0]["ref"] = str(rating)
+            current = snapshot(raw, i * 600)
+            alerts = compare(history, current)
+            if i == 3:
+                self.assertTrue(alerts[0].startswith("【候補】"))
+            history.append(current)
+        # Reconstruct an hour from stored records without previous alerts.
+        for record in history:
+            record.pop("hourly", None)
+        self.assertIn("+220 / 60分", compare(history[:-1], history[-1])[0])
 
     def test_bad_board(self):
         raw = board(1700)

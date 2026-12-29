@@ -3,7 +3,6 @@ import argparse
 from datetime import datetime
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -44,8 +43,37 @@ def snapshot(raw, now):
     return dict(month=month, time=now, players=players)
 
 
+def link_candidates(previous, current):
+    """Propagate tentative matches only across adjacent monthly polls."""
+    if (previous["month"] != current["month"] or
+            abs(current["time"] - previous["time"] - INTERVAL) > 90):
+        return
+    old, new = previous["players"], current["players"]
+    for ref in old.keys() & new.keys():
+        new[ref]["track"] = old[ref].get("track", ref)
+
+    # Updated entries may have new public refs. Restrict tentative matches
+    # to disappeared/new entries sharing the displayed name. Ties stay unknown.
+    def closest(player, entries, keys):
+        candidates = sorted((abs(entries[k]["rating"] - player["rating"]), k)
+                            for k in keys if entries[k]["name"] == player["name"])
+        if not candidates or candidates[0][0] > 200:
+            return None
+        if len(candidates) > 1 and candidates[0][0] == candidates[1][0]:
+            return None
+        return candidates[0][1]
+
+    gone, added = old.keys() - new.keys(), new.keys() - old.keys()
+    for ref in added:
+        match = closest(new[ref], old, gone)
+        if match and closest(old[match], new, added) == ref:
+            new[ref]["track"] = old[match].get("track", match)
+
+
 def compare(history, current, short=50, hourly=100):
     """Compare to the last poll and the poll closest to one hour ago."""
+    for previous, later in zip(history, history[1:]+[current]):
+        link_candidates(previous, later)
     alerts = []
     for seconds, threshold in [(INTERVAL, short), (6*INTERVAL, hourly)]:
         target = current["time"] - seconds
@@ -54,18 +82,23 @@ def compare(history, current, short=50, hourly=100):
         if not choices:
             continue
         base = min(choices, key=lambda s: abs(s["time"] - target))
+        tracks = {p.get("track", k): p for k, p in base["players"].items()}
         for ref, player in current["players"].items():
+            track = player.get("track", ref)
             old = base["players"].get(ref)
+            label = "" if old else "【候補】"
+            if not old:
+                old = tracks.get(track)
             if not old or player["rating"] - old["rating"] < threshold:
                 continue
             # Suppress repeated rolling-hour alerts until another threshold is gained.
             if seconds == 3600 and any(
-                    ref in s.get("hourly", {}) and player["rating"] < s["hourly"][ref] + hourly
+                    track in s.get("hourly", {}) and player["rating"] < s["hourly"][track] + hourly
                     for s in history if s["time"] >= target):
                 continue
             if seconds == 3600:
-                current.setdefault("hourly", {})[ref] = player["rating"]
-            alerts.append(f'{player["rank"]}位 {player["name"]} '
+                current.setdefault("hourly", {})[track] = player["rating"]
+            alerts.append(f'{label}{player["rank"]}位 {player["name"]} '
                           f'{old["rating"]}→{player["rating"]} '
                           f'(+{player["rating"]-old["rating"]} / {seconds//60}分)')
     return alerts
