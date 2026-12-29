@@ -74,17 +74,23 @@ def play(page, rows, report, timeout=180):
             capture_rating(page, report)
         state = current(page)
         if state and state["index"] not in seen:
+            detected = time.monotonic()
             seen.add(state["index"])
             char = state["char"]
             row = rows.get(char)
             entry = dict(state)
             report["rounds"].append(entry)
-            if not row or row["seconds"]+1 > state["left"]:
-                entry["status"] = "unsupported" if not row else "late"
+            if not row:
+                entry["status"] = "unsupported"
                 continue
+            entry["estimated"] = row["seconds"]
             if "score" in row:
                 entry["predicted"] = row["score"]
                 entry["route_id"] = route_id(row)
+            if row["seconds"]+1 > state["left"]:
+                entry["status"] = "late"
+                print(entry, flush=True)
+                continue
             paper = page.locator('.brush-sheet[data-closed="false"] canvas')
             side = paper.bounding_box()["width"]
             paths = [[(x/100, y/100) for x, y in line] for line in row["paths"]]
@@ -92,6 +98,7 @@ def play(page, rows, report, timeout=180):
             draw(page, paper, paths, 7*side/344, row["speed"]*side/344)
             entry["seconds"] = round(time.monotonic()-start, 3)
             now = current(page)
+            entry["left_after_draw"] = now["left"] if now and now["index"] == state["index"] else None
             confirm = page.get_by_role("button", name=f"「{char}」を確定", exact=True)
             if now and now["index"] == state["index"] and confirm.is_enabled(timeout=800):
                 try:
@@ -101,6 +108,7 @@ def play(page, rows, report, timeout=180):
                     entry["status"] = "auto"
             else:
                 entry["status"] = "auto"
+            entry["elapsed"] = round(time.monotonic()-detected, 3)
             print(entry, flush=True)
         elif not state and not seen and page.get_by_text(RULE_CHANGE).first.is_visible():
             if not page.locator(".brush-clock").is_visible():

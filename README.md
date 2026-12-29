@@ -128,6 +128,7 @@ python draw.py 木 --profile fitted --speed 225 --spacing 7 --show
 Windows の `duel.py` は [Windows向け経路](profiles/site-windows.jsonl) を自動選択します。
 通常は `git pull origin work` で更新するだけです。起動時に読み込んだファイル名を表示します。
 [Windowsでの予測得点一覧](docs/windows-scores.csv) の before と after は[対戦ルール6](docs/windows-rules6.md) で採点した再最適化前後の値です。
+[対戦の80画制限と0点の調査](docs/windows-strokes80.md)に実行時間の確認方法をまとめました。
 ほかのOSでは従来の `profiles/site.jsonl` を使います。`audit_duel.py --current` も同じ基準です。
 
 [中心線の逆算と検証結果](docs/windows-9995.md) ではWindows基準のローカル予測で13字が99.95点に達しました。[全国対戦ルール5](docs/windows-rules5.md) で[複数の線を同時調整](docs/windows-joint.md)した後、[区画別探索と99点未満の再調整](docs/windows-dual.md)を実施しました。Windows用の全1,068字で平均99.172点、最低99.00点、99.50点以上は74字です。[99.50点を目指す一巡の記録](docs/windows-pass995.md)と[達成・未達の比較](docs/windows-gap995.md)も参照できます。[99.45〜99.49点の集中探索](docs/windows-focus997.csv)も掲載しています。[99.30点未満の改善記録](docs/windows-min993.csv)を掲載しています。[逆算方式の101字の結果](docs/windows-inverse101.md)も参照してください。[99.30〜99.69点の逆算結果](docs/windows-inverse990.csv)も掲載しています。[99.50点未満の中心線調整](docs/windows-floor995.md)も掲載しています。[99.70点への調整](docs/windows-floor997.md)も掲載しています。目標点は `--goal` で変更できます。通常の対戦では計算済みの経路を読み込むため、再探索は不要です。

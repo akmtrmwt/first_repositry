@@ -1,0 +1,9 @@
+﻿char,speed,seconds,expected,received,max_error_px,predicted,planned_score,score,input_delta,delta,os,chromium,run,reference,headed
+谷,570,8.431,429,429,2e-05,99.08,99.08,99.08,0.0,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+谷,1000,7.339,429,429,2e-05,99.08,99.08,99.08,0.0,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+負,570,9.921,496,496,2e-05,99.03,99.03,99.03,0.0,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+負,1000,8.614,496,496,2e-05,99.03,99.03,99.03,0.0,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+的,570,9.137,465,465,2e-05,99.37,99.37,99.37,0.0,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+的,1000,8.647,465,465,2e-05,99.37,99.37,99.37,0.0,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+目,570,9.569,497,497,2e-05,99.08,99.08,99.08,0.0,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+目,1000,8.684,497,497,2e-05,99.08,99.08,99.08,0.0,0.0,Linux,156.0.8078.79,1,Windows ZIP,False

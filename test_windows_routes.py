@@ -76,4 +76,7 @@ class DuelCatalogTests(unittest.TestCase):
             self.assertEqual(round(seconds, 3), row["seconds"], char)
             self.assertEqual(speed, 570, char)
             self.assertLessEqual(seconds, 9, char)
+            self.assertLessEqual(row["lines"], catalog.MAX_DUEL_STROKES, char)
+            self.assertLessEqual(row["points"], 500, char)
+            self.assertGreaterEqual(row["score"], 99, char)
             self.assertGreaterEqual(row["score"], baseline[char], char)

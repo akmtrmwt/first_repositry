@@ -89,5 +89,9 @@ class DuelTest(unittest.TestCase):
             self.assertEqual("".join(r["char"] for r in report["rounds"]), "一十木田議")
             self.assertTrue(all(r["route_id"] for r in report["rounds"]))
             self.assertTrue(all(r["predicted"] == 95.12 for r in report["rounds"]))
+            for entry in report["rounds"]:
+                self.assertEqual(entry["estimated"], .3)
+                self.assertGreaterEqual(entry["elapsed"], entry["seconds"])
+                self.assertIn("left_after_draw", entry)
             self.assertEqual(report["result"], "完了")
             browser.close()

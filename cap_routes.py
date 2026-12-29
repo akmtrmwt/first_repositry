@@ -53,7 +53,8 @@ def publish_capped(root):
             raise ValueError(f"Catalog changed independently for {char}")
         current[char] = new
         details.append(dict(char=char, old_strokes=old["lines"], strokes=new["lines"],
-                            before=0, after=new["score"], gain=new["score"],
+                            before=old["score"], after=new["score"],
+                            gain=round(new["score"]-old["score"], 2),
                             seconds=new["seconds"], points=new["points"], route_id=route_id(new)))
     if any(r["lines"] > MAX_DUEL_STROKES for r in current.values()):
         raise ValueError("Unresolved stroke limit")
