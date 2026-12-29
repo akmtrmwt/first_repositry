@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, fillGaps=false, polish=false, joinGaps=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, fillGaps=false, repack=false, polish=false, joinGaps=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const rule6 = model.duel_rules===6;
@@ -797,7 +797,7 @@
         const rng=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
         // Reclaim input samples from nearly straight parts of the original
         // strokes. Keep the endpoints that control the normalization box.
-        if (refine) {
+        if (refine || repack) {
             const reduce=(line,tol)=>{
                 const kept=[line[0]];
                 for(let i=1;i<line.length-1;i++) {
@@ -809,7 +809,49 @@
                 kept.push(line.at(-1));
                 return kept.length<line.length && validEdit(kept) ? kept : line;
             };
-            for (const tol of [.45,.24,.1]) {
+            if (repack) {
+                // Budget simplification per stroke. A single fragile endpoint
+                // should not prevent reducing the rest of the character.
+                const start=best;
+                function simplify(i, simple) {
+                    const saved=sampled(best.lines[i]).length-sampled(simple).length;
+                    if (saved<1 || !validEdit(simple)) return;
+                    const trial=best.lines.slice();
+                    trial[i]=simple;
+                    const floor=Math.max(start.value-.008,best.value-.000055*saved);
+                    const next=evaluate(trial,floor,best);
+                    if (next.value>=floor && next.path.bounds.every((v,k)=>
+                        v===bounds[k] && next.path.origin[k]===origin[k])) {
+                        best=next;
+                        layers?.base?.add(sampled(simple));
+                    }
+                }
+                for (const tol of [.5,.14]) {
+                    for(let i=0;i<best.lines.length;i++) {
+                        const line=best.lines[i];
+                        if (line.length>2) simplify(i,reduce(line,tol));
+                    }
+                }
+                // Long curves often include both a delicate hook and straight
+                // runs. Simplify one window at a time, preserving its endpoints.
+                for(let i=0;i<best.lines.length;i++) {
+                    for(let end=best.lines[i].length-2;end>=7;end-=7) {
+                        const line=best.lines[i];
+                        const begin=Math.max(0,end-8);
+                        const part=reduce(line.slice(begin,end+1),.32);
+                        simplify(i,[...line.slice(0,begin),...part,...line.slice(end+1)]);
+                    }
+                }
+                // Drop redundant pen lifts as well as redundant control points.
+                for (let i=best.lines.length-1;i>=0 && best.lines.length>1;i--) {
+                    if (best.lines[i].length>4) continue;
+                    const trial=best.lines.slice();
+                    trial.splice(i,1);
+                    const next=evaluate(trial,best.value-.00008,best);
+                    if (next.value>=best.value-.00008 && next.path.bounds.every((v,k)=>
+                        v===bounds[k] && next.path.origin[k]===origin[k])) best=next;
+                }
+            } else for (const tol of [.45,.24,.1]) {
                 const lines=paths.map(line=>reduce(line,tol));
                 const next=evaluate(lines);
                 if (next.value>best.value-.018 &&
@@ -1021,10 +1063,56 @@
     }
     let seed=char.codePointAt(0)+(fine?1000003:0)+(restart?7919:0)+(wide?35023:0)+variant*137813;
     const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+    // Move the nearest control point toward a missing pixel or away from
+    // excess ink. Draw distance and brush radius use normalized paper units.
+    function inkMove(state, step) {
+        const {path,lines}=state;
+        if (!state.edgeErrors) {
+            state.edgeErrors=[];
+            for (let i=0;i<size;i++) {
+                const diff=ref.pixels[i]-path.pixels[i];
+                if (Math.abs(diff)>96) state.edgeErrors.push(i);
+            }
+        }
+        const errors=state.edgeErrors;
+        if (!errors.length) return null;
+        const p=errors[Math.floor(random()*errors.length)];
+        const scale=Math.max(...path.bounds)/104;
+        const x=(path.origin[0]+path.bounds[0]/2+(p%128-63.5)*scale)/2.56;
+        const y=(path.origin[1]+path.bounds[1]/2+((p>>7)-63.5)*scale)/2.56;
+        let dist=Infinity,i,j;
+        for (let a=0;a<lines.length;a++) {
+            const line=lines[a];
+            for (let b=0;b<line.length;b++) {
+                const d=(line[b][0]-x)**2+(line[b][1]-y)**2+random()*.9;
+                if (d<dist) {dist=d;i=a;j=b;}
+            }
+        }
+        const trial=lines.slice();
+        const line=trial[i]=lines[i].slice();
+        const dx=x-line[j][0], dy=y-line[j][1];
+        const missing=ref.pixels[p]>path.pixels[p];
+        const gain=(missing?1:-1)*(.09+random()**2*1.22)/Math.max(.25,Math.hypot(dx,dy));
+        if (!missing && step%7===0 && lines.length>1) {
+            if (line.length===2) {
+                trial.splice(i,1);
+                return trial;
+            }
+            line.splice(j,1);
+        } else {
+            const radius=step%3===0 ? 2 : 0;
+            for (let k=Math.max(0,j-radius);k<=Math.min(line.length-1,j+radius);k++) {
+                const weight=gain/(1+Math.abs(k-j));
+                line[k]=[round(line[k][0]+dx*weight),round(line[k][1]+dy*weight)];
+            }
+        }
+        return validEdit(line) ? trial : null;
+    }
     if (polish) {
         for (let step=0;step<rounds && best.value<goal;step++) {
             let trial;
-            if (step%4===0) trial=cellMove(best,step);
+            if (repack && step%5<2) trial=inkMove(best,step);
+            else if (step%4===0) trial=cellMove(best,step);
             else if (step%4===1) trial=mismatchMove(best,step);
             else {
                 const i=Math.floor(random()*best.lines.length);

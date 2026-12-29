@@ -25,6 +25,8 @@ def improve(task):
         stage += "-polish"
     if args.compact:
         stage += "-compact"
+    if args.repack:
+        stage += "-repack"
     if stage not in state["stages"] and row["score"] < args.goal:
         ref = json.loads(args.custom.read_text()) if char == "氏" else j.models[char]
         h = j.bind(j.render, char, ref)
@@ -34,14 +36,14 @@ def improve(task):
                 params = dict(char=char, paths=current["paths"], speed=DUEL_SPEED,
                               timed=True, cells=True, plateau=True, budget=True, limit=9,
                               pointLimit=500, reuseCanvas=True, fillGaps=not polish,
-                              polish=polish, refine=args.compact, variant=args.seed,
+                              polish=polish, refine=args.compact, repack=args.repack, variant=args.seed,
                               rounds=args.rounds, goal=args.goal/100)
                 paths = h.evaluate(j.SEARCH, params)
                 candidate = check(h, char, paths) if paths != current["paths"] else None
                 if candidate and candidate["score"] > current["score"]:
                     state["row"] = candidate
 
-            if not args.polish or (args.compact and row["ink"] < 86):
+            if not args.polish or (args.compact and row["ink"] < 86) or (args.repack and row["ink"] < 94):
                 attempt(False)
             if args.polish and state["row"]["score"] < args.goal:
                 attempt(True)
@@ -63,6 +65,7 @@ if __name__ == "__main__":
     p.add_argument("--seed", type=int, default=12345)
     p.add_argument("--polish", action="store_true", help="Adjust strokes near residual errors")
     p.add_argument("--average", type=float, help="Stop once the catalog mean reaches this score")
+    p.add_argument("--repack", action="store_true", help="Recover sample budget one stroke at a time")
     p.add_argument("--compact", action="store_true", help="Simplify nearly straight segments first")
     p.add_argument("--workers", type=int, default=4)
     args = p.parse_args()
