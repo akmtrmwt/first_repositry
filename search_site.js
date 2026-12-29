@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false}) => {
+(render, {char, paths, rounds, suggestions=null, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const rule6 = model.duel_rules===6;
@@ -787,6 +787,30 @@
         return win.lines;
     }
     let best=evaluate(paths);
+    // Native proposals use a discretized brush. Recheck the complete change
+    // and then each changed stroke, keeping the best combination.
+    if (suggestions) {
+        for (const lines of suggestions) {
+            const trial=evaluate(lines,best.value);
+            if (trial.value>best.value) best=trial;
+            if (best.value>=goal) return best.lines;
+        }
+        for (const lines of suggestions) {
+            for (let i=0;i<lines.length;i++) {
+                if (lines[i].every((p,k)=>p[0]===best.lines[i][k][0] &&
+                                           p[1]===best.lines[i][k][1])) continue;
+                const trial=best.lines.slice();
+                trial[i]=lines[i];
+                const next=evaluate(trial,best.value,best);
+                if (next.value>best.value) {
+                    best=next;
+                    if (layers?.base) layers.base.add(sampled(trial[i]));
+                }
+                if (best.value>=goal) return best.lines;
+            }
+        }
+        return best.lines;
+    }
     if (strokeLimit && best.lines.length>strokeLimit) {
         // Rank the marginal cost of dropping short touches and joining
         // adjacent strokes. Re-evaluate each edit against the current route.

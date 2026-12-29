@@ -1,0 +1,21 @@
+# ルール6で99.50点を目指す探索
+
+`1257be8` の Windows 予測で99.50点に満たなかった994字を対象にする。残り74字は維持する。[探索結果](windows-rule6-995.csv)の before は今回の開始時、after は採用済みの予測点。[全字予測](windows-scores.csv)の before はルール6導入時の値。
+
+1. `fill_routes.py` で不足するインクを補い、中心線と4×4区画の線の向き・分布を調整する。各字に対して99.50点まで探索する。
+2. `layout_fit.py` は候補の選択に C++ を使う。Chromium の筆先を縦横1/32画素間隔で見本にし、筆画を動かした際の濃度差を128×128画素のお手本と同じ座標に変換する。中心線を細くする処理では、各段階で変化する範囲を追跡して再計算する。4×4区画の評価が改善する移動を組み合わせ、ブラウザでまとめて描き直す。必要に応じて1画ずつも試す。
+3. 候補選択の近似では中心線の一致度や正規化の丸め差で点がずれる。採用時はWindowsの手本とPython採点器を使用し、点数が上がった経路だけを保存する。「氏」は専用手本を使う。上限は80画、500入力、推定9秒。実機での所要時間は[別途計測](windows-strokes80.md)する。
+
+## ローカルでの追加探索
+
+Linux、C++17、Python環境と[ルール6用のデータ](windows-rules6.md)を使う。過去の探索途中の結果を利用するには同じ出力先を指定する。新しい出力先ではその時点の Windows 経路から開始する。候補の探索と採用は別々に実行する。
+
+```bash
+export OPENBLAS_NUM_THREADS=1
+python fill_routes.py --out runs/r6995 --custom runs/inv990/custom.json --polish --repack --goal 99.5 --seed 713021 --rounds 260
+g++ -std=c++17 -O3 -march=native -fPIC -shared layout_fit.cpp -o runs/liblayout.so
+python layout_fit.py --root runs/r6995 --custom runs/inv990/custom.json --library runs/liblayout.so --seed 258032 --steps 11000
+python -c 'from floor_checkpoint import Path, checkpoint; checkpoint(Path("runs/r6995"),99.5,local=True,name="windows-rule6-995")'
+```
+
+追加探索では乱数の初期値を変更する。`--chars 候氏` のように対象を限定できる。すでに目標到達済みの文字は処理しない。試験段階で別の初期値を適用した文字もあるため、上記は追加探索の例である。

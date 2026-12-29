@@ -1,0 +1,145 @@
+"""Propose small layout edits offline. Verify each winner with the Windows renderer."""
+import argparse
+import base64
+import ctypes as ct
+import json
+import multiprocessing
+from pathlib import Path
+
+import numpy as np
+
+import joint_routes as j
+from auto_pass import check
+from optimize_ki import samples
+from site_catalog import DUEL_SPEED, MAX_DUEL_STROKES, load, route_id, validate
+from skeleton import features, grid
+
+
+def init(library, custom):
+    global fit, stamps
+    j.init(Path("runs/model.woff2"), Path("runs/windows/refs.zip"))
+    j.models["氏"] = json.loads(custom.read_text(encoding="utf8"))
+    fit = ct.CDLL(str(library.resolve())).fit
+    fit.restype = ct.c_double
+    fit.argtypes = ([ct.c_int] + [ct.c_void_p]*7 +
+                    [ct.c_int, ct.c_int, ct.c_double, ct.c_void_p])
+    # A 32 x 32 atlas of the Chromium brush at fractional pixel positions.
+    dots = j.render.evaluate("""() => {
+        const c=new OffscreenCanvas(320,320).getContext('2d');
+        for(let y=0;y<32;y++) for(let x=0;x<32;x++){
+            c.beginPath();
+            c.arc(10*x+4+x/32,10*y+4+y/32,3.712,0,2*Math.PI);
+            c.fill();
+        }
+        const a=c.getImageData(0,0,320,320).data;
+        return btoa(String.fromCharCode(...new Uint8Array(102400).map((v,i)=>a[4*i+3])));
+    }""")
+    atlas = np.frombuffer(base64.b64decode(dots), dtype=np.uint8).reshape(32, 10, 32, 10)
+    stamps = atlas.transpose(0, 2, 1, 3).copy()
+
+
+def propose(handle, row, seed, steps, goal):
+    validate(row)
+    char = row["char"]
+    data = samples(row["paths"], DUEL_SPEED, char=char)
+    out = handle.evaluate("""(render,data)=>{
+        for(const line of data.strokes) for(const p of line) p.width=.029;
+        const z=render({...data,pathOnly:true}).path;
+        z.pixels=btoa(String.fromCharCode(...z.pixels));
+        return z;
+    }""", data)
+    ref = j.models[char]
+    a, b = np.array(ref["bounds"]), np.array(out["bounds"])
+    stretch = np.clip(np.maximum(.14, a/a.max())/np.maximum(.14, b/b.max()), 1/1.28, 1.28)
+    args = np.array([*stretch, *out["origin"], *b], dtype=np.float64)
+    pixels = np.frombuffer(base64.b64decode(out["pixels"]), dtype=np.uint8)
+    target = np.ascontiguousarray(ref["pixels"], dtype=np.uint8).reshape(128, 128)
+    f = features(target/255)
+    hist = np.ascontiguousarray(grid(f)/f[:, 4].sum(), dtype=np.float64)
+    lengths = np.array(list(map(len, row["paths"])), dtype=np.intc)
+    points = np.concatenate(row["paths"]).astype(np.float64)
+    if (pixels.size != 128**2 or args.size != 6 or hist.size != 48 or
+            points.shape != (lengths.sum(), 2) or not 1 <= len(lengths) <= 80 or
+            lengths.min() < 2 or DUEL_SPEED != 570):
+        raise ValueError(f"Invalid native input for {char}")
+    # The radius-five moment calculation assumes the normalizer's blank border.
+    mask = pixels.reshape(128, 128)
+    if (mask[:6].max() >= 115 or mask[-6:].max() >= 115 or
+            mask[:, :6].max() >= 115 or mask[:, -6:].max() >= 115):
+        raise ValueError("Missing normalization margin")
+    stats = np.zeros(2)
+    buffers = (lengths, points, pixels, target, stamps, args, hist)
+    fit(len(lengths), *(z.ctypes.data for z in buffers), seed, steps, goal, stats.ctypes.data)
+    return [x.tolist() for x in np.split(points, lengths.cumsum()[:-1])]
+
+
+def improve(task):
+    path, seed, steps, goal, margin = task
+    state = json.loads(path.read_text(encoding="utf8"))
+    row = state["row"]
+    char = row["char"]
+    tag = f"layout-{seed}-{steps}-{goal}-{margin}"
+    if row["score"] >= goal or tag in state["stages"]:
+        return char, row["score"], row["score"]
+    handle = j.bind(j.render, char, j.models[char])
+    try:
+        loss = max(0, 1-(goal+margin)/100)
+        proposal = propose(handle, row, seed, steps, loss)
+        params = dict(char=char, paths=row["paths"], speed=DUEL_SPEED, variant=seed,
+                      cells=True, timed=True, budget=True, pointLimit=500,
+                      strokeLimit=MAX_DUEL_STROKES, reuseCanvas=True, limit=9,
+                      plateau=True, goal=goal/100+.00005, suggestions=[proposal])
+        paths = handle.evaluate(j.SEARCH, params)
+        if paths != row["paths"]:
+            candidate = check(handle, char, paths)
+            if candidate and candidate["score"] > row["score"]:
+                state["row"] = candidate
+    finally:
+        handle.dispose()
+    state["stages"].append(tag)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")
+    tmp.replace(path)
+    return char, row["score"], state["row"]["score"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True, help="completed fill_routes.py output")
+    parser.add_argument("--library", type=Path, required=True)
+    parser.add_argument("--custom", type=Path, required=True)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--steps", type=int, default=11000)
+    parser.add_argument("--goal", type=float, default=99.50)
+    parser.add_argument("--margin", type=float, default=.035)
+    parser.add_argument("--chars", help="optional subset of the saved results")
+    args = parser.parse_args()
+    if (min(args.seed, args.steps, args.workers) < 1 or not 0 < args.goal <= 99.95
+            or not 0 <= args.margin <= 1):
+        parser.error("Invalid search parameters")
+    if not args.custom.is_file() or not args.library.is_file():
+        parser.error("Missing custom reference or layout library")
+    base = load(args.root/"base.jsonl")
+    tasks = []
+    for path in args.root.glob("?.json"):
+        c = path.stem
+        if args.chars and c not in args.chars:
+            continue
+        state = json.loads(path.read_text(encoding="utf8"))
+        if state["input"] != route_id(base[c]) or state["row"]["char"] != c:
+            raise ValueError(f"Wrong route snapshot for {c}")
+        if state["row"]["score"] < args.goal:
+            tasks.append((state["row"]["score"], path))
+    work = [(path, args.seed, args.steps, args.goal, args.margin)
+            for _, path in sorted(tasks, reverse=True)]
+    if not work:
+        return
+    with multiprocessing.Pool(args.workers, initializer=init,
+                              initargs=(args.library, args.custom)) as pool:
+        for i, result in enumerate(pool.imap_unordered(improve, work), 1):
+            print(i, *result, flush=True)
+
+
+if __name__ == "__main__":
+    main()
