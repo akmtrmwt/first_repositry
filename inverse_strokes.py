@@ -39,12 +39,12 @@ def horizontal_seed(ref, count, gap=.8):
     return paths
 
 
-def accept(handle, current, paths, source):
-    speed, seconds = estimate(paths)
-    if speed != 285 or seconds > 7.3 or paths == current["paths"]:
+def accept(handle, current, paths, source, *, limit=7.3):
+    speed, seconds = estimate(paths, limit=limit)
+    if speed != 285 or seconds > limit or paths == current["paths"]:
         return current
     char = current["char"]
-    trial = dict(char=char, paths=paths, source=source, **measure(handle, char, paths))
+    trial = dict(char=char, paths=paths, source=source, **measure(handle, char, paths, limit=limit))
     validate(trial)
     return trial if trial["score"] > current["score"] else current
 

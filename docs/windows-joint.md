@@ -131,3 +131,28 @@ python joint_routes.py --refs runs/windows/refs.zip --font runs/model.woff2 --ca
 python joint_routes.py --refs runs/windows/refs.zip --font runs/model.woff2 --catalog runs/stroke/control/routes.jsonl --chars 北丁半演 --start 422 --rounds 360 --passes 10 --redraw --rebuild --out runs/stroke/extra
 python joint_routes.py --refs runs/windows/refs.zip --font runs/model.woff2 --catalog runs/stroke/new/routes.jsonl --chars 演 --start 422 --rounds 360 --passes 10 --rebuild --out runs/stroke/en
 ```
+
+## 半・丁・演を複数の初期経路から再構築
+
+`4b5b146` の対戦用経路から開始。採用条件はWindowsのお手本で再採点して元の得点を上回ること。同点の改善候補では推定時間が短いほうを選んだ。採用した3字とも[保存したルール5の配信版との照合](windows-v5-check.csv)で差は0.00点。実戦での計測は含まない。
+
+| 字 | 開始 | 既存経路を継続 | 初期経路1 | 初期経路2 | 初期経路3 | 初期経路4 | 採用点 | 採用経路の推定秒数 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 半 | 99.14 | 99.16 | 99.41 | 99.55 | 99.50 | 99.50 | 99.55 | 4.678 |
+| 丁 | 99.41 | 99.41 | 99.31 | 99.88 | 99.55 | 99.19 | 99.88 | 3.005 |
+| 演 | 99.49 | 99.50 | 99.50 | 99.50 | — | — | 99.50 | 7.254 |
+
+- 「半」「丁」はWindowsの128角のお手本の中心線を読み取り、主要な線をそれぞれ5本と2本の折れ線で手動定義した。初期経路1〜4の外接枠の長辺は179、182、175、184px。横線は順に片道、中心から紙幅の±0.65%、±1.05%、±0.35%で折り返した。枠と幅と乱数を同時に変えているため、各要因の効果は分離していない。
+- 中心線の不一致画素を減らす探索を各段階最大1,500回、最大4段階実施した。初期経路2では「半」は3段階目、「丁」は4段階目で目標に届いた。届かなかった場合は最高点の段階から筆画再構築を最大10巡追加した。
+- 「演」は初期経路1で最初の筆画を反転し、2で制御点数が最少の筆画を1本抜いた。再構築は最大7巡。既存経路からの継続は全字最大40巡。いずれも1巡450候補、99.50点で打ち切った。計算量を揃えた比較ではない。
+- 上表の各試行は7.3秒上限。全字の初期経路2を9秒上限でも再実行し、同じ得点で「演」が7.276秒から7.254秒に短縮した。速度は285px/秒で固定。対戦側は引き続き残り時間が推定時間＋1秒以上の場合のみ描画する。
+
+### 採用経路の再現
+
+`4b5b146` の `profiles/site-windows.jsonl` を `runs/multi/base.jsonl` に用意する。出力先の `routes.jsonl` は改善候補だけを差し替えた全字のデータで、対戦用ファイルは直接変更しない。
+
+```powershell
+python multi_start.py --catalog runs/multi/base.jsonl --refs runs/windows/refs.zip --font runs/model.woff2 --out runs/multi/replay --variants 2 --seconds 9
+```
+
+`--variants 0` は元の経路から継続する。複数指定の例は `--variants 0 1 2 3 4`。この実験用コマンドの対象は半・丁・演の3字で、従来の探索コマンドの既定値は7.3秒のまま。

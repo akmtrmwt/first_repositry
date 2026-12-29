@@ -30,7 +30,7 @@ class InverseStrokeTests(unittest.TestCase):
         handle.evaluate.return_value = paths
         with patch("inverse_strokes.measure", return_value={"score": 90, "speed": 285, "lines": 1, "seconds": 1.0}) as check:
             self.assertIs(guided(handle, row), row)
-        check.assert_called_once_with(handle, "本", paths)
+        check.assert_called_once_with(handle, "本", paths, limit=7.3)
         self.assertTrue(handle.evaluate.call_args.args[1]["guided"])
 
     def test_saved_folds(self):
@@ -66,7 +66,7 @@ class InverseStrokeTests(unittest.TestCase):
         result = dict(score=99.95, speed=285, lines=1, seconds=1.0)
         with patch("inverse_strokes.measure", return_value=result) as check:
             best = capped(handle, row)
-        check.assert_called_once_with(handle, "本", paths)
+        check.assert_called_once_with(handle, "本", paths, limit=7.3)
         self.assertTrue(handle.evaluate.call_args.args[1]["caps"])
         self.assertEqual(best["paths"], paths)
         self.assertEqual(best["source"], "cap")

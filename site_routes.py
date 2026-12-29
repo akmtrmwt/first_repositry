@@ -109,14 +109,16 @@ def trace(mask, tolerance=1.15):
     return routes
 
 
-def estimate(paths):
+def estimate(paths, *, limit=7.3):
+    if not 0 < limit <= 9:
+        raise ValueError("描画時間の上限は9秒です")
     length = sum(math.dist(p, q)*3.44 for line in paths for p, q in zip(line, line[1:]))
-    speed = max(285, math.ceil(length/max(4, 7.3-.05*len(paths))))
+    speed = max(285, math.ceil(length/max(4, limit-.05*len(paths))))
     return speed, length/speed + .05*len(paths)
 
 
-def measure(handle, char, routes, *, report=None):
-    speed, seconds = estimate(routes)
+def measure(handle, char, routes, *, report=None, limit=7.3):
+    speed, seconds = estimate(routes, limit=limit)
     data = samples(routes, speed=speed, char=char)
     data["mode"] = "timed"
     data["strokes"] = [mouse_widths(line, TIMED_WIDTH) for line in data["strokes"]]

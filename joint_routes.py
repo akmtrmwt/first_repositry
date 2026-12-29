@@ -17,20 +17,20 @@ from site_catalog import WINDOWS_CATALOG, load, route_id, validate
 from windows_routes import bind, read_refs, save, uses_custom_model
 
 
-def optimize(handle, row, variant, rounds, goal=99.5, refine=False, redraw=False, rebuild=False):
+def optimize(handle, row, variant, rounds, goal=99.5, refine=False, redraw=False, rebuild=False, limit=7.3):
     if row["score"] >= goal or uses_custom_model(row):
         return row
     redraw = redraw or rebuild
     paths = handle.evaluate(SEARCH, dict(char=row["char"], paths=row["paths"],
         fine=True, cells=True, timed=True, budget=True, joint=True, plateau=True,
-        rounds=rounds, variant=variant, goal=goal/100, refine=refine or redraw, redraw=redraw, rebuild=rebuild))
+        rounds=rounds, variant=variant, goal=goal/100, refine=refine or redraw, redraw=redraw, rebuild=rebuild, limit=limit))
     # An endpoint move can collapse a short stroke. Keep the original
     # instead of aborting a batch or accepting an unplayable candidate.
     try:
         validate(dict(row, paths=paths, lines=len(paths)))
     except ValueError:
         return row
-    return accept(handle, row, paths, "joint")
+    return accept(handle, row, paths, "joint", limit=limit)
 
 
 def init(font, refs):

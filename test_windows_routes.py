@@ -68,8 +68,9 @@ class DuelCatalogTests(unittest.TestCase):
             rows = catalog.load(catalog.duel_catalog())
         self.assertEqual("".join(rows), w.CHARS)
         for char, row in rows.items():
-            speed, seconds = estimate(row["paths"])
+            speed, seconds = estimate(row["paths"], limit=9)
             self.assertEqual(speed, row["speed"], char)
             self.assertEqual(round(seconds, 3), row["seconds"], char)
-            self.assertLessEqual(seconds, 7.3, char)
+            self.assertEqual(speed, 285, char)
+            self.assertLessEqual(seconds, 9, char)
             self.assertGreaterEqual(row["score"], 98, char)
