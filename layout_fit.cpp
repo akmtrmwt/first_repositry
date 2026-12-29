@@ -346,8 +346,20 @@ extern "C" double fit_joint(int n, int *lengths, Point *paths, Byte *pixels, Byt
         }
         return loss + weight * max(0., .1 - loss) * min(.65, 5 * max(0., .9203 - match));
     };
-    for (int step = 0; step < steps && cost(grid, overlap) > goal; step++) {
-        int i = owners[rng() % pos], j = rng() % lengths[i];
+    auto wobble = [](double rev, int count) { return 2 * max(0., rev / max(12, count) - .007); };
+    vector<int> bends;
+    for (int step = 0; step < steps && cost(grid, overlap) + wobble(reversal, turns) > goal;
+         step++) {
+        int i = owners[rng() % pos];
+        if (wobble(reversal, turns) > 0 && step % 2 == 0) {
+            if (bends.empty())
+                for (int k = 0; k < n; k++)
+                    if (lines[k].reversal > 0)
+                        bends.push_back(k);
+            if (!bends.empty())
+                i = bends[rng() % bends.size()];
+        }
+        int j = rng() % lengths[i];
         Line trial = routes[i];
         double a = 6.2831853 * randf(), r = .08 + randf() * randf() * .88;
         Point offset{cos(a) * r, sin(a) * r};
@@ -362,6 +374,7 @@ extern "C" double fit_joint(int n, int *lengths, Point *paths, Byte *pixels, Byt
         double newReversal = reversal + alt.reversal - old.reversal;
         if (newReversal / max(12, newTurns) > max(.007, reversal / max(12, turns)) + 1e-10)
             continue;
+        double smoother = wobble(reversal, turns) - wobble(newReversal, newTurns);
         if (alt.points < 2 || total + alt.points - old.points > 500 ||
             len + alt.length - old.length > 570 * (9 - .05 * n))
             continue;
@@ -427,13 +440,14 @@ extern "C" double fit_joint(int n, int *lengths, Point *paths, Byte *pixels, Byt
                     gain -= 7e-10 * (v - u) * (v + u - 2 * pixels[p]);
                     area += fabs(v - ref[p]) - fabs(clamp(u, 0., 255.) - ref[p]);
                 }
-        if (!valid || area > 650 || (change.r < 0 && (gain <= 0 || overlap >= .9203))) {
+        if (!valid || area > 650 ||
+            (change.r < 0 && smoother <= 0 && (gain <= 0 || overlap >= .9203))) {
             paper = backup;
             continue;
         }
         Img candidate = m;
         Box affected = change.r < 0 ? change : sk.update(candidate, change);
-        if (affected.r < 0 && (gain <= 0 || overlap >= .9203)) {
+        if (affected.r < 0 && smoother <= 0 && (gain <= 0 || overlap >= .9203)) {
             paper = backup;
             continue;
         }
@@ -452,7 +466,8 @@ extern "C" double fit_joint(int n, int *lengths, Point *paths, Byte *pixels, Byt
                 if (next[p])
                     g.add(next, p, 1);
             }
-        if (cost(g, overlap + gain) + area * .000000018 + 1e-6 < cost(grid, overlap)) {
+        if (cost(g, overlap + gain) - smoother + area * .000000018 + 1e-6 < cost(grid, overlap)) {
+            bends.clear();
             turns = newTurns;
             reversal = newReversal;
             overlap += gain;
