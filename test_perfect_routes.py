@@ -38,6 +38,15 @@ class PerfectRouteTests(unittest.TestCase):
         self.assertTrue(handle.evaluate.call_args.args[1]["cells"])
         self.assertIs(optimize_cells(None, improved), improved)
 
+    def test_timed_grid_retry_uses_fresh_seeds(self):
+        handle = Mock()
+        row = {"char": "巻", "score": 98.04, "paths": []}
+        with patch("perfect_routes.accept", return_value=row):
+            self.assertIs(optimize_cells(handle, row, 99, budget=True), row)
+        options = [call.args[1] for call in handle.evaluate.call_args_list]
+        self.assertEqual([o["variant"] for o in options], list(range(61, 71)))
+        self.assertTrue(all(o["budget"] and o["goal"] == .99 for o in options))
+
     def test_order(self):
         mask = np.eye(128, dtype=bool)
         bar = np.zeros_like(mask)

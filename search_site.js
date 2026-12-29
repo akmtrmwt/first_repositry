@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, caps=false, diagonal=false, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, caps=false, diagonal=false, residual=false, split=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -440,7 +440,24 @@
         if (!retained.has(line)) retained.set(line,samples(line));
         return retained.get(line);
     }
+    // Match site_routes.estimate at the fixed 285 px/s before ranking.
+    // Otherwise a single overlong edit can invalidate a whole batch.
+    const lengths=new WeakMap();
+    function fits(lines) {
+        let remaining=(7.3-.05*lines.length)*285;
+        for (const line of lines) {
+            if (!lengths.has(line)) {
+                let length=0;
+                for (let j=1;j<line.length;j++)
+                    length+=3.44*Math.hypot(line[j][0]-line[j-1][0],line[j][1]-line[j-1][1]);
+                lengths.set(line,length);
+            }
+            remaining-=lengths.get(line);
+        }
+        return remaining>=0;
+    }
     function evaluate(lines, floor=0) {
+        if (budget && lines!==paths && !fits(lines)) return {value:0};
         const strokes=lines.map(sampled);
         const deferInk=cells && timed && !quick && floor>0;
         const rendered=render({char,strokes,layers,pathOnly:true,withBounds:timed && !quick && !deferInk});
@@ -667,6 +684,18 @@
             if (d<dist) {dist=d;i=l;j=m;}
         }));
         const trial=lines.slice(), point=lines[i][j];
+        if (budget && step%7===6) {
+            // Free time for later edits by pruning redundant control points.
+            if (lines[i].length===2) {
+                if (trial.length===1) return null;
+                trial.splice(i,1);
+            } else {
+                const line=trial[i]=lines[i].slice();
+                line.splice(j,1);
+                if (!line.some(p=>Math.hypot(p[0]-line[0][0],p[1]-line[0][1])>=.25)) return null;
+            }
+            return trial;
+        }
         if (step%5===4) {
             const move=random()<.25 ? splitAt : patchAt;
             return move(trial,...point,random) ? trial : null;
