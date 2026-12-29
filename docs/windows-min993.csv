@@ -1,5 +1,5 @@
 ﻿char,before,after,gain,passes,method,seconds,points,replay,route_id
-利,99.0,99.31,0.31,46,shape-smooth,4.08,297,99.31,f7be95414bf32a026606
+利,99.0,99.7,0.7,55,inverse-centerline,2.834,432,99.7,d55ec087e86c1d5c3182
 政,99.0,99.33,0.33,1,trace+joint,3.2,284,99.33,e48ee7749faa532de4de
 株,99.0,99.07,0.07,16,joint,3.923,337,99.07,633bc28156846dca431b
 紅,99.0,99.0,0.0,8,keep,3.924,286,99.0,2c25dec24da7d6fb2c08
