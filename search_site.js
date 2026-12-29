@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, diverse=false, graph=null, joinGaps=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, diverse=false, graph=null, joinGaps=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -84,7 +84,7 @@
     // The same skeleton pixels recur across local edits. Cache their disk
     // moments only where no pixel in the radius-five neighborhood changed.
     const dirty=new Uint8Array(size);
-    function features(image, anchor=null) {
+    function features(image, anchor=null, thinOnly=false) {
         const mask = new Uint8Array(size), active = [], removed = [];
         for (let i=0;i<size;i++) if (image.pixels[i]>=115) {
             mask[i]=1;
@@ -111,7 +111,7 @@
                 active.length=keep;
             }
         } while (active.length<before);
-        if (inverse) return active;
+        if (inverse || thinOnly) return active;
         if (anchor && active.length===anchor.active.length &&
                 image.bounds.every((v,k)=>v===anchor.path.bounds[k]) &&
                 active.every((v,k)=>v===anchor.active[k])) return null;
@@ -590,6 +590,79 @@
         const scale=Math.max(...path.bounds)/104;
         return pair.map(p=>[p%128,p>>7].map((v,k)=>round(
             (path.origin[k]+path.bounds[k]/2+(v-63.5)*scale)*100/256)));
+    }
+    // Work in scoring pixels. Sample a residual and project it back to the
+    // nearest drawing segments, including interiors of long straight edges.
+    if (align) {
+        const original = evaluate(paths);
+        const {bounds,origin} = original.path;
+        const scale = Math.max(...bounds)/104;
+        const paper = p => [p%128,p>>7].map((v,k)=>
+            (origin[k]+bounds[k]/2+(v-63.5)*scale)/2.56);
+        let seedLocal=variant;
+        const rng=()=>((seedLocal=(Math.imul(seedLocal,1664525)+1013904223)>>>0)/4294967296);
+        const seen=new Uint8Array(size);
+        function mismatch(lines) {
+            const {path,wobble}=render({char,strokes:lines.map(sampled),layers,pathOnly:true});
+            if (path.bounds.some((v,i)=>v!==bounds[i]||path.origin[i]!==origin[i])) return null;
+            const mask=new Uint8Array(size);
+            for(let p=0;p<size;p++) mask[p]=path.pixels[p]>=115;
+            const active=features(path,null,true);
+            const errors=[];
+            seen.fill(0);
+            for (const p of active) {
+                seen[p]=1;
+                if (!target.thinMask[p]) errors.push(p);
+            }
+            for (const p of target.active) if (!seen[p]) errors.push(p);
+            let ink=0;
+            for (let p=0;p<size;p++) ink+=Math.abs(path.pixels[p]-ref.pixels[p]);
+            const cost=errors.length+ink*.01/255+1800*wobble;
+            return {errors,lines,cost,mask};
+        }
+        function nearby(lines, pixel) {
+            const [x,y]=paper(pixel), choices=[];
+            for (let i=0;i<lines.length;i++) {
+                const line=lines[i];
+                for (let j=1;j<line.length;j++) {
+                    const [a,b]=line[j-1],dx=line[j][0]-a,dy=line[j][1]-b;
+                    const t=Math.min(1,Math.max(0,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy||1)));
+                    const d=(x-a-t*dx)**2+(y-b-t*dy)**2;
+                    if(d<=16) choices.push({i,j,t,d});
+                }
+            }
+            return choices.sort((a,b)=>a.d-b.d).slice(0,6);
+        }
+        let win=mismatch(paths), current=win, choices=[];
+        for(let step=0;step<align && win.errors.length;step++){
+            const phase=step%120;
+            if (!phase) {
+                current=win;
+                const error=win.errors[Math.floor(rng()*win.errors.length)];
+                choices=nearby(win.lines,error);
+            }
+            if(!choices.length) continue;
+            const {i,j,t}=choices[Math.floor(rng()**2*choices.length)];
+            const trial=current.lines.slice(), line=trial[i]=trial[i].slice();
+            if (j>=line.length) continue;
+            let k=rng()<t?j:j-1;
+            const amp=[.04,.09,.18,.32,.55,.9][step%6];
+            const shift=[amp*(2*rng()-1),amp*(2*rng()-1)];
+            const radius=step%5===0?100:step%3===0?2:0;
+            if (step%7===0 && t>.1 && t<.9 && line.length===paths[i].length) {
+                line.splice(j,0,line[j-1].map((v,a)=>round(v*(1-t)+t*line[j][a]+shift[a])));
+            } else for(let n=0;n<line.length;n++) {
+                if(Math.abs(n-k)>radius)continue;
+                line[n]=line[n].map((v,a)=>round(v+shift[a]*(1-Math.abs(n-k)/(radius+1))));
+            }
+            if(!validEdit(line)||!fits(trial))continue;
+            const next=mismatch(trial);
+            if(!next)continue;
+            const heat=(1-phase/120)**2*1.05+.004;
+            if(next.cost<current.cost||rng()<Math.exp((current.cost-next.cost)/heat))current=next;
+            if(next.cost<win.cost && groups(next.mask).length<=target.parts.length)win=next;
+        }
+        return win.lines;
     }
     let best=evaluate(paths);
     if (priority==="auto") {

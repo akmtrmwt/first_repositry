@@ -61,6 +61,10 @@ def checkpoint(root, count):
             raise ValueError(f"Catalog changed independently for {c}")
         live[c] = chosen
         details.append(report)
+    publish(live, details, "windows-inverse990", 99.70)
+
+
+def publish(live, details, name, goal):
     sheet = Path("docs/windows-scores.csv")
     with sheet.open(encoding="utf-8-sig") as f:
         data = list(csv.DictReader(f))
@@ -79,10 +83,10 @@ def checkpoint(root, count):
         text = text.replace("目標点は `--goal`", "[99.30〜99.69点の逆算結果](docs/windows-inverse990.csv)も掲載しています。目標点は `--goal`")
     save(live, WINDOWS_CATALOG)
     write_csv(sheet, data)
-    write_csv(Path("docs/windows-inverse990.csv"), details)
+    write_csv(Path("docs") / f"{name}.csv", details)
     readme.write_text(text, encoding="utf8")
-    print(count, "verified", sum(d["gain"]>0 for d in details), "improved",
-          sum(d["after"]>=99.70 for d in details), "reached 99.70", summary, flush=True)
+    print(len(details), "verified", sum(d["gain"]>0 for d in details), "improved",
+          sum(d["after"]>=goal for d in details), f"reached {goal:.2f}", summary, flush=True)
 
 
 if __name__ == "__main__":
