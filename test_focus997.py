@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import joint_routes as j
-from focus997 import cohort, optimize
+from focus997 import cohort, extended, optimize
 from site_catalog import WINDOWS_CATALOG, load
 
 
@@ -14,6 +14,17 @@ class FocusTest(unittest.TestCase):
         rows = {c: dict(char=c, score=s, points=n) for n, (c,s) in enumerate(
             zip("一二三四五", [99.44,99.45,99.49,99.50,99.70]))}
         self.assertEqual([r["char"] for r in cohort(rows)], ["二","三"])
+
+    def test_extension_thresholds(self):
+        args = SimpleNamespace(deepen=True, passes=8, rounds=260)
+        for score in [99.55, 99.56, 99.69, 99.70]:
+            state = dict(history=[score]*8, row=dict(score=score))
+            result = extended(args, state)
+            if 99.56 <= score < 99.70:
+                self.assertEqual((result.passes, result.rounds), (28, 350))
+            else:
+                self.assertIsNone(result)
+        self.assertEqual(args.passes, 8)
 
     def test_continue_past_995_and_resume(self):
         base = dict(load(WINDOWS_CATALOG)["父"], score=99.48)

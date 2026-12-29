@@ -1,5 +1,6 @@
 """Concentrated Windows route search from a fixed 99.45–99.49 snapshot."""
 import argparse
+from copy import copy
 import json
 import multiprocessing
 from pathlib import Path
@@ -14,6 +15,19 @@ GOAL = 99.70
 def cohort(rows):
     return sorted((r for r in rows.values() if 99.45 <= r["score"] < 99.50),
                   key=lambda r: r["points"])
+
+
+def extended(args, state):
+    """Grant extra passes only to routes that came close in the initial run."""
+    if not args.deepen or len(state["history"]) < args.passes:
+        return None
+    score = state["history"][args.passes-1]
+    if not 99.56 <= score < GOAL or state["row"]["score"] >= GOAL:
+        return None
+    extra = copy(args)
+    extra.passes += 20
+    extra.rounds = 350
+    return extra
 
 
 def optimize(task):
@@ -64,10 +78,22 @@ if __name__ == "__main__":
     p.add_argument("--passes", type=int, default=8)
     p.add_argument("--rounds", type=int, default=260)
     p.add_argument("--chars")
+    p.add_argument("--deepen", action="store_true",
+                   help="Add up to 20 passes for scores of 99.56 or higher below goal")
     args = p.parse_args()
+    if min(args.rounds, args.passes, args.workers) <= 0:
+        p.error("workers, passes and rounds must be positive")
     rows = cohort(load(args.out/"base.jsonl"))
     if args.chars:
         rows = [r for r in rows if r["char"] in args.chars]
     with multiprocessing.Pool(args.workers, initializer=j.init, initargs=(args.font,args.refs)) as pool:
+        by_char = {r["char"]: r for r in rows}
+        extra_tasks = []
         for i, d in enumerate(pool.imap_unordered(optimize, [(r,args) for r in rows]), 1):
+            extra = extended(args, d)
+            if extra:
+                extra_tasks.append((by_char[d["row"]["char"]], extra))
             print(i, len(rows), d["row"]["char"], d["before"], d["row"]["score"], d["method"], flush=True)
+        for d in pool.imap_unordered(optimize, extra_tasks):
+            print("extra", d["row"]["char"], d["history"][args.passes-1],
+                  d["row"]["score"], len(d["history"]), flush=True)
