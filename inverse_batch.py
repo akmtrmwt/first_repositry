@@ -16,8 +16,8 @@ from site_routes import reduce_line
 from skeleton import thin
 
 
-def cohort(rows):
-    return sorted((r for r in rows.values() if r["score"] < 99.30),
+def cohort(rows, low=0, high=99.30):
+    return sorted((r for r in rows.values() if low <= r["score"] < high),
                   key=lambda r: (r["score"], r["char"]))
 
 
@@ -72,8 +72,11 @@ def optimize(task):
             raise ValueError(char)
         return state
     if j.uses_custom_model(base):
-        raise ValueError("Custom reference required")
-    ref = j.models[char]
+        if args.custom is None:
+            raise ValueError("Custom reference required")
+        ref = json.loads(args.custom.read_text(encoding="utf8"))
+    else:
+        ref = j.models[char]
     h = j.bind(j.render, char, ref)
     try:
         options = list(seeds(ref, args.preset))
@@ -118,7 +121,10 @@ def optimize(task):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--out", type=Path, default=Path("runs/inv101"))
+    p.add_argument("--out", type=Path)
+    p.add_argument("--fast", action="store_true", help="Keep candidate search in Chromium")
+    p.add_argument("--band", action="store_true", help="Select 99.30 through 99.69")
+    p.add_argument("--custom", type=Path, help="Dedicated normalized reference JSON for 氏")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--passes", type=int, default=16)
     p.add_argument("--rounds", type=int, default=360)
@@ -127,16 +133,26 @@ if __name__ == "__main__":
     args = p.parse_args()
     if min(args.workers, args.passes, args.rounds) < 1:
         p.error("workers, passes and rounds must be positive")
+    if args.out is None:
+        args.out = Path("runs/inv990" if args.band else "runs/inv101")
     args.out.mkdir(parents=True, exist_ok=True)
     snapshot = args.out/"base.jsonl"
     if not snapshot.exists():
         shutil.copyfile(WINDOWS_CATALOG, snapshot)
-    rows = cohort(load(snapshot))
+    rows = cohort(load(snapshot), 99.30, 99.70) if args.band else cohort(load(snapshot))
     if args.chars:
         rows = [r for r in rows if r["char"] in args.chars]
-    with multiprocessing.Pool(args.workers, initializer=j.init,
+    if any(j.uses_custom_model(r) for r in rows) and not args.custom:
+        p.error("Provide --custom for 氏")
+    initializer, worker = j.init, optimize
+    if args.fast:
+        if args.preset != "standard":
+            p.error("--fast requires the standard preset")
+        import inverse_fast
+        initializer, worker = inverse_fast.init, inverse_fast.optimize
+    with multiprocessing.Pool(args.workers, initializer=initializer,
             initargs=(Path("runs/model.woff2"), Path("runs/windows/refs.zip"))) as pool:
-        for i, state in enumerate(pool.imap_unordered(optimize, [(r,args) for r in rows]), 1):
+        for i, state in enumerate(pool.imap_unordered(worker, [(r,args) for r in rows]), 1):
             print(i, len(rows), state["row"]["char"], state["before"], state["span"],
                   state["tolerance"], state["history"][0], state["row"]["score"],
                   len(state["history"])-1, flush=True)
