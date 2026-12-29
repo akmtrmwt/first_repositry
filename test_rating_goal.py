@@ -36,9 +36,30 @@ class RatingGoalTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             RatingGoal("拓大").allow(page, lambda: False)
 
-    def test_tie_then_continue_then_stop(self):
+    def test_wrong_profile_never_queues(self):
+        page = Mock(url=DUEL)
+        status = page.locator.return_value
+        status.locator.return_value.inner_text.return_value = "1500"
+        status.inner_text.return_value = "自分のレート 1500 2試合"
+        field = page.get_by_label.return_value
+        field.count.return_value = 1
+        field.input_value.return_value = "別人"
+        with patch("duel.fetch") as fetch, self.assertRaises(SystemExit):
+            RatingGoal("拓大", True, "サザエさん症候群なう").allow(page, lambda: False)
+        fetch.assert_not_called()
+        field.fill.assert_not_called()
+
+    def test_once_still_stops_when_ahead(self):
+        page = Mock(url=DUEL)
+        status = page.locator.return_value
+        status.locator.return_value.inner_text.return_value = "1500"
+        status.inner_text.return_value = "自分のレート 1500 2試合"
+        with patch("duel.fetch", return_value=board(("拓大", 1499))):
+            self.assertFalse(RatingGoal("拓大").allow(page, lambda: False))
+
+    def test_watch_resume_and_watch_again(self):
         # Only a local page is served, no real match or ranking request.
-        html = LOBBY + """<div class="brush-rating"><strong></strong>3試合</div>
+        html = LOBBY + """<input aria-label="月間ランキング名" value="サザエさん症候群なう"><div class="brush-rating"><strong></strong>3試合</div>
         <script>document.querySelector('.brush-rating strong').textContent =
         localStorage.games ? '1512' : '1500'</script>"""
         with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
@@ -47,12 +68,12 @@ class RatingGoalTests(unittest.TestCase):
             try:
                 ctx.route("**/*", lambda route: route.fulfill(content_type="text/html", body=html))
                 page = ctx.pages[0] if ctx.pages else ctx.new_page()
-                ratings = [1499, 1500, 1513, 1511]
+                ratings = [1499, 1500, 1501, 1512, 1511, 1512, 1513]
                 with patch("duel.INTERVAL", 0), patch("duel.fetch", side_effect=[
                         board(("拓大", v)) for v in ratings]) as fetch:
-                    run_series(page, {}, root, None, 3, RatingGoal("拓大", True))
-                self.assertEqual(page.evaluate("localStorage.games"), "2")
-                self.assertEqual(fetch.call_count, 4)
-                self.assertEqual(len(list(root.glob("matches/*/result.json"))), 2)
+                    run_series(page, {}, root, None, 3, RatingGoal("拓大", True, "サザエさん症候群なう"))
+                self.assertEqual(page.evaluate("localStorage.games"), "3")
+                self.assertEqual(fetch.call_count, 7)
+                self.assertEqual(len(list(root.glob("matches/*/result.json"))), 3)
             finally:
                 ctx.close()

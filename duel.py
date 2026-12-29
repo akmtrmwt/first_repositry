@@ -143,9 +143,11 @@ def rival_rating(raw, name):
 
 
 class RatingGoal:
-    def __init__(self, name, wait=False):
+    def __init__(self, name, wait=False, require_name=None):
         self.name = name
-        self.wait = wait
+        self.repeat = wait
+        self.playing = not wait
+        self.require_name = require_name
         self.month = None
         self.expected = None
 
@@ -158,6 +160,10 @@ class RatingGoal:
                 mine = int(status.locator("strong").inner_text().strip())
                 if "初期値" in status.inner_text():
                     raise SystemExit("対戦履歴のないプロフィールのため申し込みません")
+                if self.require_name:
+                    field = page.get_by_label("月間ランキング名", exact=True)
+                    if field.count() != 1 or field.input_value() != self.require_name:
+                        raise SystemExit("既存の月間ランキング名を確認できないため、改名も申込も行いません")
                 if self.expected is not None and mine != self.expected:
                     raise ValueError("直前の試合結果とレートが一致しません")
                 month, rival = rival_rating(fetch(page.context), self.name)
@@ -166,13 +172,15 @@ class RatingGoal:
                     raise SystemExit("月が変わったため連戦を終了します")
                 self.month = month
                 print(f"自分 {mine} / {self.name} {rival}", flush=True)
-                if mine <= rival:
-                    self.wait = False
+                # A tie preserves the current phase. Only a strict lead switches it.
+                if mine < rival or (mine == rival and self.playing):
+                    self.playing = True
                     return True
-                if not self.wait:
+                if not self.repeat:
                     print("相手のレートを超えたため次の試合には申し込みません", flush=True)
                     return False
-                print("自分がリード中。10分後に再確認します", flush=True)
+                self.playing = False
+                print("監視中。10分後に再確認します。終了は Ctrl+C", flush=True)
                 delay = INTERVAL
             except (Error, ValueError, KeyError, TypeError, AttributeError) as exc:
                 print("レートを確認できないため60秒後に再確認します", str(exc)[:120], flush=True)
@@ -322,17 +330,22 @@ def main():
     parser.add_argument("--show", action="store_true")
     parser.add_argument("--catalog", type=Path, help="再採点済みの全字カタログ")
     parser.add_argument("--until-above", metavar="相手名", help="指定名の最高レートを超えたら連戦を終了")
-    parser.add_argument("--wait-overtake", action="store_true", help="開始時にリードしていれば同点以下まで待機")
+    parser.add_argument("--wait-overtake", action="store_true", help="抜かれたら連戦し、上回ったら監視に戻る")
+    parser.add_argument("--require-name", help="既存の月間ランキング名が一致する場合だけ連戦する")
     args = parser.parse_args()
     if args.until_above is not None and (not args.series or not args.until_above.strip()):
         parser.error("--until-above は --series と空でない相手名を指定してください")
     if args.wait_overtake and not args.until_above:
         parser.error("--wait-overtake には --until-above が必要です")
-    goal = RatingGoal(args.until_above, args.wait_overtake) if args.until_above else None
+    if args.require_name is not None and (not args.until_above or not args.require_name.strip() or args.name is not None):
+        parser.error("--require-name は --until-above と併用し、--name は外してください")
+    goal = RatingGoal(args.until_above, args.wait_overtake, args.require_name) if args.until_above else None
     if args.matches is not None and (not args.series or args.matches < 1):
         parser.error("--matches は --series と一緒に1以上の整数で指定してください")
     root = data_dir()
     print("対戦データ", root)
+    if args.require_name and not (root/"chromium").is_dir():
+        raise SystemExit("既存の対戦プロフィールがありません。以前対戦したWindowsユーザーで実行してください")
     if args.stats:
         history(root)
         return
