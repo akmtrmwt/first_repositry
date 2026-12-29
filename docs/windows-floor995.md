@@ -21,3 +21,9 @@ python floor_routes.py --out runs/my-floor --stage align --align 2200 --seed 988
 ```
 
 `--chars 弟型` で対象を限定できます。採用前に、独立した再採点で得た「文字 経路ID 得点」を開始時の得点昇順、同点は文字順で1行ずつ出力先の `check` に保存します。`python floor_checkpoint.py --root runs/my-floor` は全対象の照合後に対戦用経路と一覧を更新します。[文字ごとの比較表](windows-floor995.csv) の開始時点は `89bde3a` です。
+
+### 再構築から始める場合
+
+前の経路に合わせた調整が難しい場合は、同じ出力先で `python floor_routes.py --out runs/my-floor --stage retrace --align 3600 --seed 99100 --passes 22 --rounds 160` を実行できます。逆算した中心線を簡略化し、外接矩形の長辺を171〜188画素で変えて最初の経路を選び、差分の調整と全体の再評価を行います。
+
+開始時の171字に対して、最初の調整と「討」の個別修正で79字が到達しました。残り92字に既存経路からの自動調整を適用し、新たに26字が到達しました。再構築はこの段階でも届かなかった66字を対象にしました。

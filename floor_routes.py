@@ -39,13 +39,13 @@ def improve(task):
         return char, base["score"], best["score"]
     ref = json.loads(args.custom.read_text()) if j.uses_custom_model(base) else j.models[char]
     options = ([best["paths"]] if args.stage in ("local", "align", "local2") else
-               [lines for _, _, lines in seeds(ref, args.stage)])
+               [lines for _, _, lines in seeds(ref, "compact" if args.stage == "retrace" else args.stage)])
     if not options:
         raise ValueError(f"No feasible seeds for {char}")
     result = json.loads(fast.runner.evaluate("(f,d)=>f(d)", json.dumps(dict(
         char=char, ref=pack(ref), speed=DUEL_SPEED, options=options, seed=args.seed,
         rounds=args.rounds, passes=args.passes, continuous=True, target=TARGET,
-        align=args.align if args.stage == "align" else 0))))
+        align=args.align if args.stage in ("align", "retrace") else 0))))
     h = j.bind(j.render, char, ref)
     try:
         best = choose(h, best, result["candidates"])
@@ -68,7 +68,7 @@ if __name__ == "__main__":
     p.add_argument("--align", type=int, default=1800)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--seed", type=int, default=90500)
-    p.add_argument("--stage", choices=["local","compact","wide","standard","local2","align"], default="local")
+    p.add_argument("--stage", choices=["local","compact","wide","standard","local2","align","retrace"], default="local")
     p.add_argument("--chars")
     args = p.parse_args()
     if min(args.workers, args.rounds, args.passes, args.align) < 1:
