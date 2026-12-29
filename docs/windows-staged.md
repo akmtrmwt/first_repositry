@@ -43,3 +43,5 @@
 ```powershell
 python staged_fit.py --catalog runs/before-staged.jsonl --refs runs/windows/refs.zip --font runs/model.woff2 --out runs/staged-new
 ```
+
+[99.20〜99.29点の168字に対象を広げた結果](windows-band-992.md)

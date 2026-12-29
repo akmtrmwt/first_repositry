@@ -188,8 +188,8 @@ PARTS = {
 }
 
 
-def graft(row, donors):
-    name, src, dst = PARTS[row["char"]]
+def graft(row, donors, mapping=None):
+    name, src, dst = mapping or PARTS[row["char"]]
     donor = donors[name]["paths"]
     paths = row["paths"]
     left = np.vstack([donor[i] for i in src])
