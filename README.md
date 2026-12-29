@@ -128,7 +128,7 @@ Windows の `duel.py` は [Windows向け経路](profiles/site-windows.jsonl) を
 [Windowsでの予測得点一覧](docs/windows-scores.csv) の before と after は同じWindowsのお手本で採点した最適化前後の値です。
 ほかのOSでは従来の `profiles/site.jsonl` を使います。`audit_duel.py --current` も同じ基準です。
 
-[中心線の逆算と検証結果](docs/windows-9995.md) ではWindows基準のローカル予測で13字が99.95点に達しました。[全国対戦ルール5](docs/windows-rules5.md) で[複数の線を同時調整](docs/windows-joint.md)した結果、全1,068字のうち1011字が改善し、平均99.361点、99点以上は1,047字、99.50点以上は364字です。目標点は `--goal` で変更できます。通常の対戦では計算済みの経路を読み込むため、再探索は不要です。
+[中心線の逆算と検証結果](docs/windows-9995.md) ではWindows基準のローカル予測で13字が99.95点に達しました。[全国対戦ルール5](docs/windows-rules5.md) で[複数の線を同時調整](docs/windows-joint.md)した結果、全1,068字のうち1011字が改善し、平均99.369点、99点以上は1,047字、99.50点以上は377字です。目標点は `--goal` で変更できます。通常の対戦では計算済みの経路を読み込むため、再探索は不要です。
 
 ## Windowsのお手本で全字を再採点・最適化（任意）
 
