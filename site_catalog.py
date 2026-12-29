@@ -13,6 +13,7 @@ CATALOG = ROOT/"profiles/site.jsonl"
 WINDOWS_CATALOG = ROOT/"profiles/site-windows.jsonl"
 TIMED_WIDTH = .029
 DUEL_SPEED = 570
+MAX_DUEL_STROKES = 80
 MAX_ROUTE_SPEED = 1000  # px/s on a 344px sheet
 
 
@@ -70,6 +71,8 @@ def load_duel(path=None):
     """Use the common duel speed without changing historical practice files."""
     rows = load(path or duel_catalog())
     for row in rows.values():
+        if row["lines"] > MAX_DUEL_STROKES:
+            raise ValueError(f'{row["char"]} の画数が対戦上限 {MAX_DUEL_STROKES} を超えています')
         if row["speed"] == DUEL_SPEED:
             continue
         length = route_length(row["paths"])

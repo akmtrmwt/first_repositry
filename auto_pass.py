@@ -10,7 +10,7 @@ from pathlib import Path
 import joint_routes as joint
 from auto_strokes import extract
 from multi_start import sample_guides
-from site_catalog import DUEL_SPEED, ROOT, WINDOWS_CATALOG, load, route_id, validate
+from site_catalog import DUEL_SPEED, MAX_DUEL_STROKES, ROOT, WINDOWS_CATALOG, load, route_id, validate
 from site_routes import estimate, measure
 from windows_routes import save, uses_custom_model
 
@@ -23,7 +23,7 @@ def cohort(rows):
 
 
 def check(handle, char, paths):
-    if not paths or estimate(paths, speed=DUEL_SPEED)[1] > 9:
+    if not paths or len(paths) > MAX_DUEL_STROKES or estimate(paths, speed=DUEL_SPEED)[1] > 9:
         return None
     row = dict(char=char, paths=paths, source="auto", **measure(handle, char, paths, speed=DUEL_SPEED))
     try:

@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, fillGaps=false, repack=false, polish=false, joinGaps=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const rule6 = model.duel_rules===6;
@@ -558,6 +558,7 @@
     // Otherwise a single overlong edit can invalidate a whole batch.
     const lengths=new WeakMap();
     function fits(lines) {
+        if (strokeLimit && lines.length>Math.max(strokeLimit,paths.length)) return false;
         let remaining=(limit-.05*lines.length)*speed;
         let points=0;
         for (const line of lines) {
@@ -786,6 +787,52 @@
         return win.lines;
     }
     let best=evaluate(paths);
+    if (strokeLimit && best.lines.length>strokeLimit) {
+        // Rank the marginal cost of dropping short touches and joining
+        // adjacent strokes. Re-evaluate each edit against the current route.
+        const choices=[];
+        const edit=(lines,a,b,line)=>{
+            const trial=lines.slice();
+            if (b) trial[lines.indexOf(b)]=line;
+            trial.splice(lines.indexOf(a),1);
+            return trial;
+        };
+        function consider(a,b,line) {
+            const next=evaluate(edit(paths,a,b,line),0,best);
+            if (next.value) choices.push({a,b,line,value:next.value});
+        }
+        for (const a of paths) {
+            if (a.length<=4) consider(a);
+        }
+        for (let i=0;i<paths.length;i++) {
+            const a=paths[i];
+            if (a.length>4) continue;
+            let dist=2.2, pair;
+            for (let j=0;j<paths.length;j++) {
+                if (j===i || (j<i && paths[j].length<=4)) continue;
+                const b=paths[j];
+                for(const x of [a[0],a.at(-1)]) for(const y of [b[0],b.at(-1)]) {
+                    const d=Math.hypot(x[0]-y[0],x[1]-y[1]);
+                    if (d<dist) {dist=d;pair={x,y,b};}
+                }
+            }
+            if (pair) {
+                const {x,y,b}=pair;
+                const first=x===a[0] ? a.slice().reverse() : a;
+                const second=y===b[0] ? b : b.slice().reverse();
+                const merged=first.concat(second);
+                if (validEdit(merged)) consider(a,b,merged);
+            }
+        }
+        choices.sort((a,b)=>b.value-a.value);
+        for(const {a,b,line} of choices) {
+            if (best.lines.length<=strokeLimit) break;
+            if (!best.lines.includes(a) || (b && !best.lines.includes(b))) continue;
+            const next=evaluate(edit(best.lines,a,b,line),0,best);
+            if (next.value>0) best=next;
+        }
+        return best.lines;
+    }
     if (fillGaps) {
         // Extend the edge of a stroke only where the reference has missing ink.
         // Search in normalized mask space, then undo the crop for the mouse path.

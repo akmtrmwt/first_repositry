@@ -7,7 +7,7 @@ import shutil
 
 import joint_routes as j
 from auto_pass import check
-from site_catalog import DUEL_SPEED, WINDOWS_CATALOG, load, route_id
+from site_catalog import DUEL_SPEED, MAX_DUEL_STROKES, WINDOWS_CATALOG, load, route_id
 
 
 def improve(task):
@@ -35,7 +35,7 @@ def improve(task):
                 current = state["row"]
                 params = dict(char=char, paths=current["paths"], speed=DUEL_SPEED,
                               timed=True, cells=True, plateau=True, budget=True, limit=9,
-                              pointLimit=500, reuseCanvas=True, fillGaps=not polish,
+                              pointLimit=500, strokeLimit=MAX_DUEL_STROKES, reuseCanvas=True, fillGaps=not polish,
                               polish=polish, refine=args.compact, repack=args.repack, variant=args.seed,
                               rounds=args.rounds, goal=args.goal/100)
                 paths = h.evaluate(j.SEARCH, params)

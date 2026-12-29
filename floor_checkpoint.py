@@ -6,7 +6,7 @@ from pathlib import Path
 
 from floor_routes import TARGET, targets
 from inverse_checkpoint import publish
-from site_catalog import DUEL_SPEED, WINDOWS_CATALOG, load, route_id, validate
+from site_catalog import DUEL_SPEED, MAX_DUEL_STROKES, WINDOWS_CATALOG, load, route_id, validate
 from site_routes import estimate
 from optimize_ki import samples
 
@@ -18,10 +18,11 @@ def verified(old, state, proof):
     if (state["input"] != route_id(old) or state["before"] != old["score"] or
             row["char"] != c or (proof is not None and (c, route_id(row), row["score"]) != proof) or
             row["points"] != sum(map(len, samples(row["paths"], DUEL_SPEED, char=c)["strokes"])) or
+            row["lines"] > MAX_DUEL_STROKES or
             row["speed"] != DUEL_SPEED or row["points"] > 500 or row["seconds"] > 9 or
             round(estimate(row["paths"], speed=DUEL_SPEED)[1], 3) != row["seconds"]):
         raise ValueError(f"Inconsistent replay for {c}")
-    return row if row["score"] > old["score"] else old
+    return row if old["lines"] > MAX_DUEL_STROKES or row["score"] > old["score"] else old
 
 
 def checkpoint(root, goal=TARGET, limit=None, local=False, *, name=None):
