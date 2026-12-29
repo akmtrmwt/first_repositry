@@ -11,7 +11,7 @@ from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout, sync_p
 
 from audit_duel import match_summary
 from draw import SITE, draw
-from duel_history import data_dir, history, new_match, save, summary
+from duel_history import data_dir, history, new_match, save
 from watch_ratings import INTERVAL, fetch, snapshot
 from site_catalog import duel_catalog, load, route_id
 
@@ -36,6 +36,22 @@ def current(page):
     }""")
 
 
+def capture_rating(page, report):
+    # The queue shows the rating carried into this match. Never read the
+    # result board here: it has already advanced to the post-match value.
+    text = page.evaluate("""() => {
+        const status = document.querySelector('h2[role="status"]');
+        if (status?.textContent.trim() !== '対戦相手を探しています'
+            && !document.querySelector('.brush-clock')) return '';
+        if (document.querySelector('.brush-verdict')) return '';
+        return document.querySelector('#rankings')?.innerText || '';
+    }""")
+    match = re.search(r"自分のレート\s*([0-9]+)", text)
+    if match:
+        report["match_rating"] = int(match[1])
+        report["rating_source"] = "live"
+
+
 def play(page, rows, report, timeout=180):
     """Do not enqueue, retry, or replay a submitted round here."""
     seen = set()
@@ -46,9 +62,16 @@ def play(page, rows, report, timeout=180):
             report["total"] = page.locator(".brush-final-score").inner_text()
             ratings = page.locator(".brush-final-score + strong").all_text_contents()
             report["rating"] = " ".join(ratings)
+            if report.get("rated") and "match_rating" not in report:
+                before = re.search(r"レート\s*([0-9]+)\s*→", report["rating"])
+                if before:
+                    report["match_rating"] = int(before[1])
+                    report["rating_source"] = "result_before"
             report["scores"] = page.locator(".brush-gallery button").evaluate_all(
                 "els=>els.map(e=>e.getAttribute('aria-label'))")
             return True
+        if report.get("rated") and not seen and "match_rating" not in report:
+            capture_rating(page, report)
         state = current(page)
         if state and state["index"] not in seen:
             seen.add(state["index"])
@@ -149,7 +172,7 @@ class RatingGoal:
         self.playing = not wait
         self.require_name = require_name
         self.month = None
-        self.expected = None
+        self.match_rating = None
 
     def allow(self, page, stopping):
         while not stopping():
@@ -164,14 +187,15 @@ class RatingGoal:
                     field = page.get_by_label("月間ランキング名", exact=True)
                     if field.count() != 1 or field.input_value() != self.require_name:
                         raise SystemExit("既存の月間ランキング名を確認できないため、改名も申込も行いません")
-                if self.expected is not None and mine != self.expected:
-                    raise ValueError("直前の試合結果とレートが一致しません")
+                if self.match_rating is not None:
+                    mine = self.match_rating
                 month, rival = rival_rating(fetch(page.context), self.name)
                 page.bring_to_front()
                 if self.month is not None and self.month != month:
                     raise SystemExit("月が変わったため連戦を終了します")
                 self.month = month
-                print(f"自分 {mine} / {self.name} {rival}", flush=True)
+                source = "試合開始時" if self.match_rating is not None else "待機画面"
+                print(f"自分（{source}） {mine} / {self.name} {rival}", flush=True)
                 # A tie preserves the current phase. Only a strict lead switches it.
                 if mine < rival or (mine == rival and self.playing):
                     self.playing = True
@@ -180,6 +204,7 @@ class RatingGoal:
                     print("相手のレートを超えたため次の試合には申し込みません", flush=True)
                     return False
                 self.playing = False
+                self.match_rating = None
                 print("監視中。10分後に再確認します。終了は Ctrl+C", flush=True)
                 delay = INTERVAL
             except (Error, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -263,6 +288,9 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
             if not result:
                 raise SystemExit("試合結果を確認できませんでした。再申込は行いません")
             print(report["result"], report["total"], report["rating"])
+            if goal and "match_rating" in report:
+                source = "試合中の表示" if report["rating_source"] == "live" else "結果の矢印左側"
+                print(f"判定用レート {report['match_rating']}（{source}）", flush=True)
             save(folder, report)
             if report.get("scores"):
                 print(match_summary(report), flush=True)
@@ -287,10 +315,9 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
         if completed == matches or stopping():
             return
         if goal:
-            row = summary(report)
-            if not row or not row["after"]:
-                raise SystemExit("試合後のレートが不明のため連戦を終了します")
-            goal.expected = int(row["after"])
+            if "match_rating" not in report:
+                raise SystemExit("試合開始時のレートが不明のため連戦を終了します")
+            goal.match_rating = report["match_rating"]
             print(f"{completed}試合完了。5秒後にレートを再確認します", flush=True)
         else:
             print(f"{completed}試合完了。5秒後に次のレート戦へ進みます。終了は Ctrl+C", flush=True)
