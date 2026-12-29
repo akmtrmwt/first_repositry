@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, fillGaps=false, joinGaps=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, fillGaps=false, polish=false, joinGaps=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const rule6 = model.duel_rules===6;
@@ -1021,6 +1021,34 @@
     }
     let seed=char.codePointAt(0)+(fine?1000003:0)+(restart?7919:0)+(wide?35023:0)+variant*137813;
     const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+    if (polish) {
+        for (let step=0;step<rounds && best.value<goal;step++) {
+            let trial;
+            if (step%4===0) trial=cellMove(best,step);
+            else if (step%4===1) trial=mismatchMove(best,step);
+            else {
+                const i=Math.floor(random()*best.lines.length);
+                trial=best.lines.slice();
+                const line=trial[i]=trial[i].slice();
+                const j=Math.floor(random()*line.length);
+                if (step%7===2 && line.length>2) line.splice(j,1);
+                else {
+                    const amount=[.16,.42,.85,1.35][(step>>2)%4];
+                    const dx=(random()*2-1)*amount,dy=(random()*2-1)*amount;
+                    for(let k=0;k<line.length;k++) if (k===j || step%4===3)
+                        line[k]=[round(line[k][0]+dx),round(line[k][1]+dy)];
+                }
+                if (!validEdit(line)) continue;
+            }
+            if (!trial) continue;
+            const next=evaluate(trial,best.value,best);
+            if (next.value>best.value) {
+                if (layers?.base) for (const line of trial) layers.base.add(sampled(line));
+                best=next;
+            }
+        }
+        return best.lines;
+    }
     const base=best.lines;
     if (timed && !quick) {
         const {offset,scale}=best;
