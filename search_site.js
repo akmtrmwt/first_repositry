@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, pixelStep=0, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -515,6 +515,7 @@
                 // Agreement and placement can only decrease the layout score.
                 if (reject(1-loss*(1-balance/2), floor)) return {value:0,grid};
                 disagreement=agreementLoss(target.points,points);
+                result.layoutLoss=loss;
                 // When the two losses tie, a strict maximum can block both
                 // edits. Briefly favor their mean before restoring the maximum.
                 loss=Math.max(loss,disagreement)+(plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement)
@@ -549,7 +550,7 @@
             const penalty=v=>v*v*(fixedPaper ? Math.min(1,.25+v*v/3) : 1);
             const factor=fixedPaper && char==="非" ? centralGapFactor(path.pixels) : 1;
             const value=factor*(1-loss-split)*(1-wobble)/(1+penalty(positionLoss))/(1+penalty(sizeLoss));
-            return {lines,parts,path,extra,value,offset,scale,active,grid,points,disagreement};
+            return {lines,parts,path,extra,value,offset,scale,active,grid,points,disagreement,layoutLoss:result.layoutLoss};
         }
         return {lines,parts,path,extra,value:(1-loss)*(1-wobble)-.055*extra};
     }
@@ -794,6 +795,8 @@
                 const i=3*cell;
                 const mass=.28*Math.abs(grid[i+2]-target.grid[i+2]);
                 const angle=.31*Math.hypot(grid[i]-target.grid[i],grid[i+1]-target.grid[i+1]);
+                // Priority cells retain a sampling floor as their residual shrinks.
+                if (priority) return total+=(priority.includes(cell) ? 6 : 1)*(.00025+mass+angle)**2;
                 return total+=(mass+angle)**2;
             });
         }
@@ -1075,8 +1078,13 @@
         const pool=[], seen=new Set(), n=state.lines.length;
         const base=state.grid.map((v,k)=>v-target.grid[k]);
         let winner=state;
+        function improves(candidate) {
+            return candidate.value>winner.value && (!priority ||
+                (candidate.layoutLoss<state.layoutLoss && candidate.disagreement<state.disagreement));
+        }
         for (let step=0;step<rounds;step++) {
-            const trial=coupled && step%4===0 ? spanMove(state) :
+            const trial=priority && step%7<4 ? cellMove(state,step) :
+                coupled && step%4===0 ? spanMove(state) :
                 guides && step%4===0 ? guideMove(state) :
                 rebuild && step%2===0 ? rebuildStroke(state) :
                 redraw && step%5<2 ? bendMove(state) : refine && step%4===3 ? microMove(state,step) :
@@ -1090,7 +1098,7 @@
             if (!next.lines || next.value<state.value-.008) continue;
             if (next.value>winner.value) {
                 const checked=evaluate(trial,winner.value);
-                if (checked.value>winner.value) winner=checked;
+                if (improves(checked)) winner=checked;
             }
             if (winner.value>=goal) return winner;
             const delta=next.grid.map((v,k)=>v-state.grid[k]);
@@ -1111,6 +1119,10 @@
             let total=0;
             for (let k=0;k<48;k+=3)
                 total+=.31*Math.sqrt(grid[k]**2+grid[k+1]**2)+.28*Math.abs(grid[k+2]);
+            if (priority) {
+                const excess=Math.max(0,total-state.layoutLoss,loss-state.disagreement);
+                return Math.max(total,loss)+.12*Math.min(total,loss)+excess;
+            }
             return Math.max(total,loss)+.04*Math.min(total,loss);
         }
         const scratch=new Float64Array(48);
@@ -1167,7 +1179,7 @@
             }
             if (redraw && !trial.every(validEdit)) continue;
             const next=evaluate(trial,winner.value);
-            if (next.value>winner.value) winner=next;
+            if (improves(next)) winner=next;
             if (winner.value>=goal) break;
         }
         if (refine && winner.value<goal) {
@@ -1189,7 +1201,7 @@
                     if (edit.index===n) trial.push(edit.line);
                     else trial[edit.index]=edit.line;
                     const next=evaluate(trial,winner.value);
-                    if (next.value>winner.value) winner=next;
+                    if (improves(next)) winner=next;
                     if (winner.value>=goal) return winner;
                 }
                 if (winner===origin) break;
