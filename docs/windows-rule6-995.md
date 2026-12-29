@@ -19,3 +19,16 @@ python -c 'from floor_checkpoint import Path, checkpoint; checkpoint(Path("runs/
 ```
 
 追加探索では乱数の初期値を変更する。`--chars 候氏` のように対象を限定できる。すでに目標到達済みの文字は処理しない。試験段階で別の初期値を適用した文字もあるため、上記は追加探索の例である。
+
+## 重なりと中心線の再調整
+
+現在の候補選択では、2種類のぼかしによる再現率・適合率と面積一致度から、画素ごとのインク量を変えたときの得点の変化を推定する。大きな移動は推定誤差が増えるので、出発点からの濃度差の二乗に応じて割り引く。筆先が短い間隔で逆方向に曲がる場合も、揺れによる減点が増える候補は避ける。
+
+中心線の一致度が低い場合は、描画からお手本への距離と向きも比較する。逆方向の距離は探索開始時の値から近似する。いずれの推定も採用判定には使わず、最後は両方向の距離と面積一致度を再計算する。候補全体の反映と、元の経路から1画ごとに採用した場合の両方を試す。候補全体で目標に達したら、その時点で再採点に進む。
+
+初回と同じ出力先に、別の初期値で再探索する例を示す。共有ライブラリは現在のソースでビルドしたものを使う。
+
+```bash
+python layout_fit.py --root runs/r6995 --custom runs/inv990/custom.json --library runs/liblayout.so --seed 625819 --steps 7000 --margin .035
+BIMOJI_LAYOUT=runs/liblayout.so BIMOJI_CUSTOM=runs/inv990/custom.json python -m unittest test_layout_fit
+```

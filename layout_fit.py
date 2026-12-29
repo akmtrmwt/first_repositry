@@ -9,17 +9,18 @@ from pathlib import Path
 import numpy as np
 
 import joint_routes as j
+from local_score import blur
 from auto_pass import check
 from optimize_ki import samples
 from site_catalog import DUEL_SPEED, MAX_DUEL_STROKES, load, route_id, validate
-from skeleton import features, grid
+from skeleton import compare_points, features, grid
 
 
 def init(library, custom):
     global fit, stamps
     j.init(Path("runs/model.woff2"), Path("runs/windows/refs.zip"))
     j.models["氏"] = json.loads(custom.read_text(encoding="utf8"))
-    fit = ct.CDLL(str(library.resolve())).fit
+    fit = ct.CDLL(str(library.resolve())).fit_joint
     fit.restype = ct.c_double
     fit.argtypes = ([ct.c_int] + [ct.c_void_p]*7 +
                     [ct.c_int, ct.c_int, ct.c_double, ct.c_void_p])
@@ -36,6 +37,29 @@ def init(library, custom):
     }""")
     atlas = np.frombuffer(base64.b64decode(dots), dtype=np.uint8).reshape(32, 10, 32, 10)
     stamps = atlas.transpose(0, 2, 1, 3).copy()
+
+
+def area_gradient(ref, image):
+    """First-order change in rule 6 overlap at each normalized pixel."""
+    a, b = [np.where(m > 20, m/255, 0) for m in (ref, image)]
+    gradient = np.zeros_like(a)
+    mix = 0.
+    for sigma, floor, scale, weight in ((3.2, .08, .86, .46), (1.5, .12, .88, .2)):
+        x, y = blur(a, sigma), blur(b, sigma)
+        level = max(floor, (a*x).sum()/a.sum())*scale
+        recall = (a*np.minimum(1, y/level)).sum()/a.sum()
+        precision = (b*np.minimum(1, x/level)).sum()/b.sum()
+        dr = blur(a*(y < level), sigma)/(level*a.sum())
+        dp = (np.minimum(1, x/level)-precision)/b.sum()
+        total = max(1e-12, recall+precision)
+        mix += weight*2*recall*precision/total
+        gradient += weight*2*(precision**2*dr+recall**2*dp)/total**2
+        if sigma == 3.2:
+            union = np.maximum(x, y).sum()
+            iou = np.minimum(x, y).sum()/union
+            mix += .34*iou
+            gradient += .34*blur((y < x)-iou*(y > x), sigma)/union
+    return mix**.94, gradient*(.94*max(mix, .01)**(-.06)/255)
 
 
 def propose(handle, row, seed, steps, goal):
@@ -67,6 +91,15 @@ def propose(handle, row, seed, steps, goal):
     if (mask[:6].max() >= 115 or mask[-6:].max() >= 115 or
             mask[:, :6].max() >= 115 or mask[:, -6:].max() >= 115):
         raise ValueError("Missing normalization margin")
+    overlap, gradient = area_gradient(target, mask)
+    weight = np.clip((f[:, 4].sum()-320)/170, 0, 1)
+    current = features(mask/255)
+    current[:, :2] *= stretch
+    qa, ga, _ = compare_points(f, current)
+    qb, gb, _ = compare_points(current, f)
+    disagreement = (.31*(1-.65*min(qa, qb)-.35*max(qa, qb)) +
+                    .85*(abs(ga-gb)+.22*min(ga, gb)))
+    args = np.r_[args, overlap, weight, gradient.ravel(), len(f), disagreement, f.ravel()]
     stats = np.zeros(2)
     buffers = (lengths, points, pixels, target, stamps, args, hist)
     fit(len(lengths), *(z.ctypes.data for z in buffers), seed, steps, goal, stats.ctypes.data)

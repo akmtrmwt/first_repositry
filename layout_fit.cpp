@@ -39,7 +39,8 @@ struct Box {
 struct Ink {
     Tile data{};
     Box box;
-    int points;
+    int points, turns;
+    double reversal;
     double length;
     void clear() {
         for (int y = box.y; y <= box.b; y++)
@@ -78,7 +79,10 @@ struct Ink {
             }
         }
         points = a.size();
-        Point first = a[0];
+        Point first = a[0], lastDot = first, direction = {0, 0};
+        turns = 0;
+        reversal = 0;
+        double turn = 0;
         for (int i = 1; i < points; i++) {
             bool last = i == points - 1;
             Point to = last ? a[i] : (a[i] + a[i + 1]) * .5, mid = last ? (first + to) * .5 : a[i];
@@ -86,7 +90,18 @@ struct Ink {
                 max(1, int(ceil(((first - mid).norm() + (mid - to).norm()) / (.22 * .029 * 256))));
             for (int j = 0; j <= n; j++) {
                 double t = double(j) / n, s = 1 - t;
-                dab(first * (s * s) + mid * (2 * s * t) + to * (t * t));
+                Point dot = first * (s * s) + mid * (2 * s * t) + to * (t * t);
+                dab(dot);
+                Point d = dot - lastDot;
+                double len = d.norm();
+                if (len >= 5) {
+                    double next = (direction.x * d.y - direction.y * d.x) / len;
+                    reversal += max(0., -next * turn - .04);
+                    turns++;
+                    direction = d * (1 / len);
+                    lastDot = dot;
+                    turn = next;
+                }
             }
             first = to;
         }
@@ -161,10 +176,46 @@ struct Skeleton {
     }
 };
 double sx, sy;
+
+// Cache nearby reference directions per normalized pixel. The reverse
+// distance is calibrated from the full initial skeleton in Python.
+struct Neighbor {
+    double spatial, u, v;
+};
+struct Agreement {
+    double *points;
+    int count;
+    double previous;
+    vector<vector<Neighbor>> near;
+    Agreement(double *source)
+        : points(source + 2), count(int(source[0])), previous(source[1]), near(16384) {}
+    double distance(int p, double x, double y, double u, double v) {
+        auto &local = near[p];
+        if (local.empty()) {
+            for (int i = 0; i < count; i++) {
+                auto *q = points + 5 * i;
+                double dx = x - q[0], dy = y - q[1];
+                double d = dx * dx + dy * dy;
+                if (d < 100)
+                    local.push_back({d, q[2], q[3]});
+            }
+            if (local.empty())
+                local.push_back({100, 0, 0});
+        }
+        double best = 100;
+        for (const auto &q : local) {
+            double du = q.u - u, dv = q.v - v;
+            best = min(best, q.spatial + 25 * (du * du + dv * dv));
+        }
+        return .31 * best / (94 + best);
+    }
+};
+
 // Bilinear mass and orientation histograms, matching skeleton.grid.
 struct Grid {
     double v[48] = {};
-    double mass = 0;
+    double mass = 0, mismatch = 0;
+    Agreement *agreement = nullptr;
     void add(const Img &a, int p, double sign) {
         int xx = 0, yy = 0, xy = 0;
         for (int y = -5; y <= 5; y++)
@@ -177,6 +228,9 @@ struct Grid {
         double sum = max(1, xx + yy), u = (xx - yy) / sum, vv = 2 * xy / sum,
                w = sign * (1 + .28 * vv * vv) * min(1., 140 / sum);
         mass += w;
+        if (agreement)
+            mismatch +=
+                w * agreement->distance(p, ((p & 127) - 64) * sx, ((p >> 7) - 64) * sy, u, vv);
         double x = ((p & 127) - 64) * sx / 26 + 1.5, y = ((p >> 7) - 64) * sy / 26 + 1.5;
         for (int j = max(0, int(floor(y))); j < 4 && j < y + 1; j++)
             for (int i = max(0, int(floor(x))); i < 4 && i < x + 1; i++) {
@@ -196,8 +250,9 @@ struct Grid {
         return s;
     }
 };
-extern "C" double fit(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref, Byte *stamps,
-                      double *args, double *target, int seed, int steps, double goal, double *out) {
+extern "C" double fit_joint(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
+                            Byte *stamps, double *args, double *target, int seed, int steps,
+                            double goal, double *out) {
     for (int i = 0; i < 256; i++) {
         int degree = __builtin_popcount(i), trans = __builtin_popcount(i & ~((i >> 1) | (i << 7)));
         bool ok = degree >= 2 && degree <= 6 && trans == 1;
@@ -212,11 +267,14 @@ extern "C" double fit(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref
     vector<Ink> lines(n);
     vector<Line> routes(n);
     int total = 0, pos = 0;
-    double len = 0;
+    double len = 0, reversal = 0;
+    int turns = 0;
     for (int i = 0; i < n; i++) {
         routes[i].assign(paths + pos, paths + pos + lengths[i]);
         pos += lengths[i];
         lines[i].render(routes[i]);
+        turns += lines[i].turns;
+        reversal += lines[i].reversal;
         total += lines[i].points;
         len += lines[i].length;
     }
@@ -237,8 +295,11 @@ extern "C" double fit(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref
         mask[i] = pixels[i] >= 115;
     Skeleton sk;
     sk.build(mask);
+    Agreement agreement(args + 8 + 16384);
     auto layout = [&]() {
         Grid g;
+        if (agreement.previous > .0041)
+            g.agreement = &agreement;
         for (int p = 0; p < 16384; p++)
             if (sk.masks.back()[p])
                 g.add(sk.masks.back(), p, 1);
@@ -246,6 +307,7 @@ extern "C" double fit(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref
     };
     auto grid = layout();
     out[0] = grid.loss(target);
+    double baseline = grid.mismatch / grid.mass;
     double scale = max(args[4], args[5]) / 104;
     int idx[16384];
     double fx[128], fy[128];
@@ -272,7 +334,19 @@ extern "C" double fit(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref
     for (int i = 0; i < n; i++)
         for (int j = 0; j < lengths[i]; j++)
             owners.push_back(i);
-    for (int step = 0; step < steps && grid.loss(target) > goal; step++) {
+    // Linearize the two blurred overlaps around the current browser image.
+    // The final replay recomputes them from scratch.
+    double overlap = args[6], weight = args[7];
+    auto cost = [&](const Grid &g, double match) {
+        double loss = g.loss(target);
+        if (g.agreement) {
+            const double agreementLoss =
+                agreement.previous + .72 * (g.mismatch / g.mass - baseline);
+            loss = max(loss, agreementLoss) + .05 * min(loss, agreementLoss);
+        }
+        return loss + weight * max(0., .1 - loss) * min(.65, 5 * max(0., .9203 - match));
+    };
+    for (int step = 0; step < steps && cost(grid, overlap) > goal; step++) {
         int i = owners[rng() % pos], j = rng() % lengths[i];
         Line trial = routes[i];
         double a = 6.2831853 * randf(), r = .08 + randf() * randf() * .88;
@@ -284,6 +358,10 @@ extern "C" double fit(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref
             continue;
         auto &old = lines[i];
         alt.render(trial);
+        int newTurns = turns + alt.turns - old.turns;
+        double newReversal = reversal + alt.reversal - old.reversal;
+        if (newReversal / max(12, newTurns) > max(.007, reversal / max(12, turns)) + 1e-10)
+            continue;
         if (alt.points < 2 || total + alt.points - old.points > 500 ||
             len + alt.length - old.length > 570 * (9 - .05 * n))
             continue;
@@ -327,7 +405,7 @@ extern "C" double fit(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref
             }
         Img m = mask;
         Box change;
-        double area = 0;
+        double area = 0, gain = 0;
         if (valid)
             for (int y = max(10, region.y); y <= min(117, region.b); y++)
                 for (int x = max(10, region.x); x <= min(117, region.r); x++) {
@@ -343,15 +421,19 @@ extern "C" double fit(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref
                     double u = pixels[p] +
                                (1 - fy[y]) * ((1 - fx[x]) * dif(k) + fx[x] * dif(k + 1)) +
                                fy[y] * ((1 - fx[x]) * dif(k + 256) + fx[x] * dif(k + 257));
+                    u = clamp(u, 0., 255.);
+                    gain += args[8 + p] * ((v > 20 ? v : 0) - (u > 20 ? u : 0));
+                    // A first-order gradient overestimates large moves away from the baseline.
+                    gain -= 7e-10 * (v - u) * (v + u - 2 * pixels[p]);
                     area += fabs(v - ref[p]) - fabs(clamp(u, 0., 255.) - ref[p]);
                 }
-        if (change.r < 0 || area > 650) {
+        if (!valid || area > 650 || (change.r < 0 && (gain <= 0 || overlap >= .9203))) {
             paper = backup;
             continue;
         }
         Img candidate = m;
-        Box affected = sk.update(candidate, change);
-        if (affected.r < 0) {
+        Box affected = change.r < 0 ? change : sk.update(candidate, change);
+        if (affected.r < 0 && (gain <= 0 || overlap >= .9203)) {
             paper = backup;
             continue;
         }
@@ -370,14 +452,19 @@ extern "C" double fit(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref
                 if (next[p])
                     g.add(next, p, 1);
             }
-        if (g.loss(target) + area * .00000007 + 1e-6 < grid.loss(target)) {
+        if (cost(g, overlap + gain) + area * .000000018 + 1e-6 < cost(grid, overlap)) {
+            turns = newTurns;
+            reversal = newReversal;
+            overlap += gain;
             total += alt.points - old.points;
             len += alt.length - old.length;
             swap(old, alt);
             routes[i] = trial;
             mask = m;
-            sk.build(mask);
-            grid = layout();
+            if (change.r >= 0) {
+                sk.build(mask);
+                grid = layout();
+            }
             count++;
         } else
             paper = backup;

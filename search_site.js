@@ -790,10 +790,11 @@
     // Native proposals use a discretized brush. Recheck the complete change
     // and then each changed stroke, keeping the best combination.
     if (suggestions) {
+        let whole=best;
         for (const lines of suggestions) {
             const trial=evaluate(lines,best.value);
-            if (trial.value>best.value) best=trial;
-            if (best.value>=goal) return best.lines;
+            if (trial.value>whole.value) whole=trial;
+            if (whole.value>=goal) return whole.lines;
         }
         for (const lines of suggestions) {
             for (let i=0;i<lines.length;i++) {
@@ -809,7 +810,7 @@
                 if (best.value>=goal) return best.lines;
             }
         }
-        return best.lines;
+        return whole.value>best.value ? whole.lines : best.lines;
     }
     if (strokeLimit && best.lines.length>strokeLimit) {
         // Rank the marginal cost of dropping short touches and joining
