@@ -17,12 +17,12 @@ from site_catalog import WINDOWS_CATALOG, load, route_id, validate
 from windows_routes import bind, read_refs, save, uses_custom_model
 
 
-def optimize(handle, row, variant, rounds, goal=99.5):
+def optimize(handle, row, variant, rounds, goal=99.5, refine=False):
     if row["score"] >= goal or uses_custom_model(row):
         return row
     paths = handle.evaluate(SEARCH, dict(char=row["char"], paths=row["paths"],
         fine=True, cells=True, timed=True, budget=True, joint=True, plateau=True,
-        rounds=rounds, variant=variant, goal=goal/100))
+        rounds=rounds, variant=variant, goal=goal/100, refine=refine))
     # An endpoint move can collapse a short stroke. Keep the original
     # instead of aborting a batch or accepting an unplayable candidate.
     try:
@@ -41,11 +41,11 @@ def init(font, refs):
 
 
 def work(task):
-    row, variant, rounds, goal = task
+    row, variant, rounds, goal, refine = task
     char = row["char"]
     handle = bind(render, char, models[char])
     try:
-        best = optimize(handle, row, variant, rounds, goal)
+        best = optimize(handle, row, variant, rounds, goal, refine)
         return best
     finally:
         handle.dispose()
@@ -63,6 +63,7 @@ def main():
     parser.add_argument("--passes", type=int, default=2)
     parser.add_argument("--limit", type=int, default=1068)
     parser.add_argument("--start", type=int, default=200)
+    parser.add_argument("--refine", action="store_true", help="再描画した候補に残りの修正を再適用する")
     args = parser.parse_args()
     if not 0 < args.goal <= 99.95 or min(args.workers,args.rounds,args.passes,args.limit) < 1 or args.start < 7:
         parser.error("invalid budget, goal or variant")
@@ -70,7 +71,7 @@ def main():
     read_refs(args.refs)
     font = font_file(args.font)
     args.out.mkdir(parents=True, exist_ok=True)
-    settings = dict(goal=args.goal, rounds=args.rounds, start=args.start, limit=args.limit,
+    settings = dict(refine=args.refine, goal=args.goal, rounds=args.rounds, start=args.start, limit=args.limit,
                     catalog=hashlib.sha256(args.catalog.read_bytes()).hexdigest(),
                     refs=hashlib.sha256(args.refs.read_bytes()).hexdigest(),
                     search=hashlib.sha256(SEARCH.encode()).hexdigest())
@@ -94,7 +95,7 @@ def main():
                     continue
                 path = folder / (c+".json")
                 if not path.exists():
-                    todo.append((rows[c],variant,args.rounds,args.goal))
+                    todo.append((rows[c],variant,args.rounds,args.goal,args.refine))
                     continue
                 data = json.loads(path.read_text(encoding="utf8"))
                 if data["input"] != route_id(rows[c]) or data["row"]["char"] != c:

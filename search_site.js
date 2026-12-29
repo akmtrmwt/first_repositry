@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -830,16 +830,38 @@
     }
     // Approximate the joint effect of many edits on distinct strokes. Grid
     // deltas are additive only locally, so render every finalist again.
+    // Nudge a single point, including the interior of a long segment.
+    function microMove(state, step) {
+        const trial=state.lines.slice();
+        const i=Math.floor(random()*trial.length);
+        const line=trial[i]=trial[i].slice();
+        const j=Math.floor(random()*line.length);
+        let p=line[j];
+        if (j && random()<.45 && Math.hypot(p[0]-line[j-1][0],p[1]-line[j-1][1])>2) {
+            const t=.15+.7*random();
+            p=p.map((v,k)=>line[j-1][k]*t+(1-t)*v);
+            line.splice(j,0,p);
+        }
+        const scale=[.07,.18,.42,.85,1.2][(step>>2)%5];
+        line[j]=p.map(v=>round(v+scale*(2*random()-1)));
+        return trial;
+    }
+    function validEdit(line) {
+        return line.every(p=>p.every(v=>v>0 && v<100)) &&
+            line.some(p=>Math.hypot(p[0]-line[0][0],p[1]-line[0][1])>=.25);
+    }
     function combine(state) {
         const pool=[], seen=new Set(), n=state.lines.length;
         const base=state.grid.map((v,k)=>v-target.grid[k]);
         let winner=state;
         for (let step=0;step<rounds;step++) {
-            const trial=step%3===0 ? mismatchMove(state,step>>1) :
+            const trial=refine && step%4===3 ? microMove(state,step) :
+                step%3===0 ? mismatchMove(state,step>>1) :
                 step%3===1 ? cellMove(state,step) : guidedMove(state,step);
             if (!trial || trial.length<n || trial.length>n+1) continue;
             const index=trial.findIndex((line,k)=>line!==state.lines[k]);
             if (index<0 || (index<n && trial.length!==n)) continue;
+            if (refine && !validEdit(trial[index])) continue;
             const next=evaluate(trial,state.value-.008,state);
             if (!next.lines || next.value<state.value-.008) continue;
             if (next.value>winner.value) {
@@ -901,6 +923,31 @@
             const next=evaluate(trial,winner.value);
             if (next.value>winner.value) winner=next;
             if (winner.value>=goal) break;
+        }
+        if (refine && winner.value<goal) {
+            // Rebase unused edits on the best rendered combination. Several
+            // distinct combinations can have nearly identical estimated loss.
+            for (let pass=0;pass<3;pass++) {
+                const origin=winner;
+                const residual=winner.grid.map((v,k)=>v-target.grid[k]);
+                const choices=[];
+                for (const edit of pool) {
+                    if (edit.index<n && winner.lines[edit.index]!==state.lines[edit.index]) continue;
+                    if (edit.index===n && winner.lines.includes(edit.line)) continue;
+                    for (let k=0;k<48;k++) scratch[k]=residual[k]+edit.delta[k];
+                    choices.push({edit,score:cost(scratch,winner.disagreement+edit.loss)});
+                }
+                choices.sort((a,b)=>a.score-b.score);
+                for (const {edit} of choices.slice(0,10)) {
+                    const trial=origin.lines.slice();
+                    if (edit.index===n) trial.push(edit.line);
+                    else trial[edit.index]=edit.line;
+                    const next=evaluate(trial,winner.value);
+                    if (next.value>winner.value) winner=next;
+                    if (winner.value>=goal) return winner;
+                }
+                if (winner===origin) break;
+            }
         }
         return winner;
     }

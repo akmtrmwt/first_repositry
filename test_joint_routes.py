@@ -24,7 +24,7 @@ class JointTests(unittest.TestCase):
         handle = Mock()
         handle.evaluate.return_value = [[[40, 30], [40.1, 30.1]]]
         with patch("joint_routes.accept") as accept:
-            self.assertIs(optimize(handle, row, 240, 200), row)
+            self.assertIs(optimize(handle, row, 240, 200, refine=True), row)
             accept.assert_not_called()
 
     def test_proxy_only_proposes(self):
@@ -33,9 +33,9 @@ class JointTests(unittest.TestCase):
         handle.evaluate.return_value = [[[20, 31], [40, 50]]]
         with patch("inverse_strokes.measure", return_value={"score": 99.39}), \
              patch("inverse_strokes.validate"):
-            self.assertIs(optimize(handle, row, 240, 200), row)
+            self.assertIs(optimize(handle, row, 240, 200, refine=True), row)
         params = handle.evaluate.call_args.args[1]
-        self.assertTrue(params["joint"] and params["budget"])
+        self.assertTrue(params["joint"] and params["budget"] and params["refine"])
         self.assertEqual(params["goal"], .995)
 
     @unittest.skipUnless(os.getenv("BIMOJI_REFS") and os.getenv("BIMOJI_FONT"),
@@ -46,7 +46,7 @@ class JointTests(unittest.TestCase):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
             handle = bind(renderer(browser, Path(os.environ["BIMOJI_FONT"])), "案", refs["案"])
-            result = optimize(handle, row, 240, 110, goal=99.95)
+            result = optimize(handle, row, 300, 110, goal=99.95, refine=True)
             metrics = measure(handle, "案", result["paths"])
             browser.close()
         self.assertEqual(metrics["score"], result["score"])

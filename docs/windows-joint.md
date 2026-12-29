@@ -17,3 +17,13 @@ python joint_routes.py --refs runs/windows/refs.zip --font runs/model.woff2 --ou
 少数で試す場合は別の出力先で `--limit 10` を追加する。同じ条件で再実行すると文字ごとの保存結果から再開する。入力経路やお手本を変更する場合は新しい出力先を指定する。出力の `routes.jsonl` は全字の候補を含み、対戦用ファイルは自動で上書きしない。
 
 [得点一覧](windows-scores.csv) の before は開始時点、after は採用後の予測。[配信版との照合](windows-v5-check.csv) はルール5の配信版をオフラインで使用し、同じWindowsのお手本と同じ入力で比較した結果。実機での入力欠落や配信版の変更は含まない。
+
+## 99.50点に近い文字の追加探索
+
+最初の3巡で99.50点以上が153字まで増えた。99.30〜99.49点の407字を対象に、次の段階では線の途中にも制御点を追加し、再描画した結果から16領域の誤差を計算し直す。まだ変更していない線の候補を並べ直し、上位10件を実際に描いて改善した場合だけ残す。再計算は最大3回で、目標に届いたら途中で打ち切る。
+
+```powershell
+python joint_routes.py --refs runs/windows/refs.zip --font runs/model.woff2 --catalog runs/joint-search/routes.jsonl --out runs/joint-refine --start 300 --rounds 300 --passes 4 --limit 407 --refine
+```
+
+対象は入力経路のうち未達の文字を得点の高い順に選ぶ。同じ出力先での再開には同じ探索設定と入力ファイルが必要。
