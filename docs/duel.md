@@ -17,7 +17,7 @@ python duel.py --rated-once --show
 ## Windows で使う経路と予測点
 
 Windows では起動時の「対戦用の描画経路」の末尾が `site-windows.jsonl` になる。
-`--catalog` で別ファイルを指定した場合はそちらを使う。起動中の連戦は読み込み済みの経路を使い続けるため、更新は連戦を停止してから行う。
+`--catalog` で別ファイルを指定した場合はそちらを使う。`--series` は毎試合の申込前に同じファイルを読み直す。連戦中でも別の PowerShell でリポジトリに移動し、`git pull --ff-only origin work` を実行できる。申込済みの試合では5字とも同じ経路データを使う。更新時は「最新の描画経路を反映しました」と表示する。読み込みに失敗すると前回の経路で続行し、次の申込前に再度読み込む。Python コードの変更を反映するには再起動が必要。
 `audit_duel.py --current` でも同じ選択を行う。ほかの環境で Windows の経路を照合する場合は `--current --catalog profiles/site-windows.jsonl` を指定する。
 
 [得点一覧](windows-scores.csv) は Windows Chromium 161.0.8219.4 の配布フォントのお手本と、Linux Chromium の描画を組み合わせたローカル予測。

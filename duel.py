@@ -402,7 +402,19 @@ def main():
                 print("対戦申込は行っていません")
                 return
             if args.series:
-                return run_series(page, rows, root, args.name, args.matches, goal)
+                def refresh_routes(_page):
+                    # Load the complete catalog before replacing the last good snapshot.
+                    try:
+                        latest = load_duel(catalog)
+                    except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+                        print(f"描画経路を更新できません。前回の経路で続行します。{exc}", flush=True)
+                        return
+                    if latest != rows:
+                        rows.update(latest)
+                        print("最新の描画経路を反映しました", catalog, flush=True)
+
+                return run_series(page, rows, root, args.name, args.matches, goal,
+                                  before_match=refresh_routes)
             session(page, rows, root, show=show, name=args.name,
                     rated=not args.practice_once)
         finally:

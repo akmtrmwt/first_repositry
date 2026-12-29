@@ -1,11 +1,46 @@
+import json
 import shutil
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from playwright.sync_api import sync_playwright
 from audit_duel import match_summary
-from duel import play, current
+from duel import play, current, main
 
 
 class DuelTest(unittest.TestCase):
+    def test_series_refreshes_routes_between_matches(self):
+        with TemporaryDirectory() as folder:
+            catalog = Path(folder)/"routes.jsonl"
+
+            def write_route(x):
+                row = dict(char="木", paths=[[[x, 20], [50, 50]]], speed=570,
+                           seconds=1, lines=1, score=99)
+                catalog.write_text(json.dumps(row), encoding="utf8")
+
+            def series(page, rows, *args, before_match):
+                before_match(page)
+                first = rows["木"]
+                write_route(30)
+                self.assertIs(rows["木"], first)
+                before_match(page)
+                self.assertEqual(rows["木"]["paths"][0][0], [30, 20])
+                catalog.write_text("{", encoding="utf8")
+                before_match(page)
+                self.assertEqual(rows["木"]["paths"][0][0], [30, 20])
+                write_route(40)
+                before_match(page)
+                self.assertEqual(rows["木"]["paths"][0][0], [40, 20])
+
+            write_route(20)
+            with patch("sys.argv", ["duel.py", "--series", "--catalog", str(catalog)]), \
+                    patch("site_catalog.CHARS", "木"), patch("duel.data_dir", return_value=Path(folder)), \
+                    patch("duel.sync_playwright"), patch("duel.open_profile"), \
+                    patch("duel.run_series", side_effect=series) as run:
+                main()
+                run.assert_called_once()
+
     def test_summary_excludes_incomplete_and_reports_cancelling_errors(self):
         report = dict(rounds=[
             dict(index=1, char="浅", predicted=96.61, status="clicked"),
