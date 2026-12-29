@@ -182,6 +182,7 @@ def optimize_cause(handle, row, goal=99, *, start=101, stages=8):
         paths = handle.evaluate(SEARCH, dict(
             char=row["char"], paths=row["paths"], timed=True, fine=True,
             cells=True, budget=True, plateau=True, cause=report["branch"],
+            balance=(.85 if variant%2 else .45) if variant>=116 else 0,
             variant=variant, rounds=650, goal=goal/100))
         row = accept(handle, row, paths, "cause")
     return row

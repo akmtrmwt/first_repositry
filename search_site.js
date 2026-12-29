@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, caps=false, diagonal=false, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -482,9 +482,12 @@
                 +.36*Math.max(0,aspect-.12);
             if (variant>=7) {
                 // Agreement and placement can only decrease the layout score.
-                if (reject(1-loss, floor)) return {value:0,grid};
+                if (reject(1-loss*(1-balance/2), floor)) return {value:0,grid};
                 const disagreement=agreementLoss(target.points,points);
-                loss=Math.max(loss,disagreement)+(plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement);
+                // When the two losses tie, a strict maximum can block both
+                // edits. Briefly favor their mean before restoring the maximum.
+                loss=Math.max(loss,disagreement)+(plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement)
+                    -balance*Math.abs(loss-disagreement)/2;
             }
             if (original) {
                 if (reject(1-loss, floor)) return {value:0,grid};
@@ -787,6 +790,10 @@
     }
     for (let step=0;step<rounds;step++) {
         let trial=null;
+        if (balance && step===Math.floor(rounds*.4)) {
+            balance=0;
+            best=evaluate(best.lines);
+        }
         if (cells) {
             trial=cause==="agreement" && step%4!==3 ? mismatchMove(best,step) : cellMove(best,step);
             if (!trial) continue;
@@ -831,7 +838,7 @@
         }
         if (next.value>best.value || (plateau && step%(cause ? 23 : 3)===0 && next.value===best.value)) {
             best=next;
-            if (fine && best.value>=goal) break;
+            if (fine && !balance && best.value>=goal) break;
         }
     }
     return best.lines;
