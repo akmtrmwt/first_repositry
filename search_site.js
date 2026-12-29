@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, pixelStep=0, residual=false, split=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -572,6 +572,88 @@
             (path.origin[k]+path.bounds[k]/2+(v-63.5)*scale)*100/256)));
     }
     let best=evaluate(paths);
+    if (pixelStep) return solvePixels(best);
+    // Discrete response matrix: each column records exactly which thinned
+    // pixels flip for one coordinate displacement. Solve for a sparse set
+    // of columns, then render the combination to check nonlinear effects.
+    function solvePixels(base) {
+        const truth=new Set(target.active), current=new Set(base.active);
+        const errors=s=>s.active.reduce((n,p)=>n+(truth.has(p)?-1:1),truth.size);
+        const initial=errors(base), pool=[];
+        let winner=base, remaining=initial, seed=variant;
+        const rng=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+        function consider(s) {
+            if (!s.lines) return;
+            const n=errors(s);
+            if (n<initial && (s.value>winner.value || (s.value===winner.value && n<remaining))) {
+                winner=s;
+                remaining=n;
+            }
+        }
+        paths.forEach((line,i)=>line.forEach(([x,y],j)=>{
+            for (const [u,v] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+                const point=[round(x+pixelStep*u),round(y+pixelStep*v)];
+                const trial=paths.slice();
+                trial[i]=line.slice();
+                trial[i][j]=point;
+                if (!validEdit(trial[i])) continue;
+                const s=evaluate(trial,base.value-.012);
+                if (!s.lines || s.value<base.value-.012 ||
+                    s.path.bounds.some((b,k)=>b!==base.path.bounds[k])) continue;
+                const actual=new Set(s.active);
+                const flips=base.active.filter(p=>!actual.has(p)).concat(s.active.filter(p=>!current.has(p)));
+                if (!flips.length) continue;
+                consider(s);
+                pool.push({i,j,point,flips,d:errors(s)-initial,
+                    grid:s.grid.map((x,k)=>x-base.grid[k]),loss:s.disagreement-base.disagreement});
+            }
+        }));
+        if (!pool.length) return paths;
+        for (let run=0;run<64;run++) {
+            const weight=[.00001,.00004,.0001,.00025][run%4];
+            const chosen=new Set(), used=new Set(), taken=new Set();
+            const grid=base.grid.map((v,k)=>v-target.grid[k]);
+            let loss=base.disagreement, delta=0, low=0, solution=[];
+            function cost() {
+                let g=0;
+                for(let k=0;k<48;k+=3) g+=.31*Math.hypot(grid[k],grid[k+1])+.28*Math.abs(grid[k+2]);
+                return Math.max(g,loss)+.02*Math.min(g,loss)+weight*delta;
+            }
+            let value=cost();
+            low=value;
+            const steps=pool.length*14;
+            for(let t=0;t<steps;t++) {
+                const e=pool[Math.floor(rng()*pool.length)], sign=chosen.has(e)?-1:1;
+                const id=paths[e.i][e.j];
+                if (sign===1 && (taken.has(id)||e.flips.some(p=>used.has(p)))) continue;
+                function shift(a) {
+                    for(let k=0;k<48;k++) grid[k]+=a*e.grid[k];
+                    loss+=a*e.loss;
+                    delta+=a*e.d;
+                }
+                shift(sign);
+                const next=cost();
+                if(next>value && rng()>Math.exp((value-next)/(.00018*(1-t/steps)**2))) {
+                    shift(-sign);
+                    continue;
+                }
+                value=next;
+                const op=sign===1?"add":"delete";
+                chosen[op](e);
+                taken[op](id);
+                for(const p of e.flips) used[op](p);
+                if (value<low && delta<0) {
+                    low=value;
+                    solution=[...chosen];
+                }
+            }
+            if (!solution.length) continue;
+            const trial=paths.map(l=>l.slice());
+            for (const {i,j,point} of solution) trial[i][j]=point;
+            if (trial.every(validEdit)) consider(evaluate(trial));
+        }
+        return winner.lines;
+    }
     if (inspect) return best.value*100;
     // Compare folded alternatives on the same reference grid. Keep the original
     // as a benchmark, but refine only a route that actually contains a return.
