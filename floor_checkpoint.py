@@ -59,7 +59,7 @@ def checkpoint(root, goal=TARGET, limit=None, local=False, *, name=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path)
-    parser.add_argument("--goal", type=float, choices=(99.25, 99.50, 99.60, 99.70), default=TARGET)
+    parser.add_argument("--goal", type=float, choices=(99.00, 99.25, 99.50, 99.60, 99.70), default=TARGET)
     parser.add_argument("--limit", type=int)
     parser.add_argument("--local", action="store_true", help="Use the local score recorded during search")
     args = parser.parse_args()
