@@ -416,7 +416,10 @@
         return retained.get(line);
     }
     function evaluate(lines, floor=0) {
-        const {path,wobble,origin,bounds}=render({char,strokes:lines.map(sampled),layers,pathOnly:true,withBounds:timed && !quick});
+        const strokes=lines.map(sampled);
+        const deferInk=cells && timed && !quick && floor>0;
+        const rendered=render({char,strokes,layers,pathOnly:true,withBounds:timed && !quick && !deferInk});
+        const {path,wobble}=rendered;
         const {parts,length,grid,bars,counts,persistent,points,active}=features(path);
         let loss=.8*Math.max(0,Math.abs(Math.log(length/target.length))-.11);
         for (let i=0;i<48;i+=3)
@@ -442,6 +445,9 @@
             const split=extra && Math.min(.14,.035*(extra+persistent),.6*Math.max(0,.45-loss));
             // During a local search approximate ink extents by the fixed-width path.
             // A full uncached replay still checks both masks before adoption.
+            // Placement penalties cannot rescue an already rejected grid fit.
+            if (deferInk && (1-loss-split)*(1-wobble)<=floor) return {value:0};
+            const {origin,bounds}=deferInk ? render({char,strokes,layers,inkOnly:true}) : rendered;
             const box=quick ? path.bounds : bounds;
             const offset=(quick ? path.origin : origin).map((v,k)=>(v+box[k]/2-128)/256);
             const distance=Math.hypot(...offset.map(v=>Math.round(v*512)))/512;
