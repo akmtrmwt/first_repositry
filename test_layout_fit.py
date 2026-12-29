@@ -13,6 +13,7 @@ from site_catalog import WINDOWS_CATALOG, load, route_id
 class LayoutTest(unittest.TestCase):
     def test_verified_and_resumable(self):
         fit.init(Path(os.environ["BIMOJI_LAYOUT"]), Path(os.environ["BIMOJI_CUSTOM"]))
+        self.addCleanup(fit.j.pw.stop)
         self.addCleanup(fit.j.browser.close)
         rows = load(WINDOWS_CATALOG)
         with tempfile.TemporaryDirectory() as folder:
