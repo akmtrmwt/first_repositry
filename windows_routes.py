@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 from diagnose_asai import font_file
 from local_score import renderer
 from refine_low import target97, target98
-from site_catalog import CHARS, HASH, ROOT, WINDOWS_CATALOG, load, validate
+from site_catalog import CHARS, HASH, ROOT, WINDOWS_CATALOG, load, route_id, validate
 from site_routes import measure
 
 
@@ -29,6 +29,10 @@ def bind(handle, char, ref):
             if (data.char !== char) throw Error('reference mismatch');
             const out = render(data);
             if (out.ref) out.ref = {...ref};
+            if (data.mode === "timed") {
+                out.duel_rules = 5;
+                out.char = char;
+            }
             return out;
         };
     }""", dict(char=char, ref=pack(ref)))
@@ -74,7 +78,14 @@ def export_refs(handle, version, path):
     tmp.replace(path)
 
 
+def uses_custom_model(row):
+    # The font ZIP cannot reproduce the site-specific model used for this route.
+    return row["char"] == "氏" and route_id(row) == "5ec4a668068b4804959e"
+
+
 def evaluate(handle, row, ref, optimize=False, *, target=97):
+    if uses_custom_model(row):
+        return row
     char = row["char"]
     pinned = bind(handle, char, ref)
     try:
@@ -155,10 +166,10 @@ def main():
         if set(refs) != set(rows):
             raise SystemExit("全字のお手本が必要です")
         stamp = folder / "reference.sha256"
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        digest = hashlib.sha256(b"duel-5\0" + path.read_bytes()).hexdigest()
         if args.resume and catalog.exists():
             if stamp.read_text(encoding="ascii") != digest:
-                parser.error("再開時のお手本ZIPが前回と異なります")
+                parser.error("再開時のお手本ZIPまたは採点ルールが前回と異なります")
             rows = load(catalog)
         else:
             for i, (char, row) in enumerate(rows.items(), 1):

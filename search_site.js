@@ -1,6 +1,8 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
 (render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
-    const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
+    const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
+    const ref = model.ref;
+    const fixedPaper = model.duel_rules===5;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
     const disk = [];
@@ -458,11 +460,35 @@
     }
     // In the final stage, equal proxy scores can lead to different later edits.
     const reject = (value, floor) => plateau ? value < floor : value <= floor;
+    // On 非 the two main verticals must remain separate.
+    function centralGapFactor(pixels) {
+        const mass = new Float64Array(128);
+        const alpha = i => pixels[i] > 20 ? Math.fround(pixels[i]/255) : 0;
+        for (let y=26; y<83; y++)
+            for (let x=30; x<100; x++) mass[x]+=alpha(128*y+x);
+        function axis(start,end) {
+            let peak=start, total=0, sum=0;
+            for (let x=start+1; x<end; x++) if (mass[x]>mass[peak]) peak=x;
+            for (let x=peak-5; x<=peak+5; x++) {
+                const w=Math.max(0,mass[x]-18);
+                total+=w;
+                sum+=x*w;
+            }
+            return total ? Math.round(sum/total) : -1;
+        }
+        const left=axis(35,63), right=axis(65,95);
+        if (left<0 || right-left<13) return 1;
+        let excess=0;
+        for (let y=25; y<88; y++)
+            for (let x=left+5; x<right-4; x++) excess+=alpha(128*y+x);
+        return 1-.45*Math.max(0,Math.min(1,(excess-48)/70));
+    }
+
     function evaluate(lines, floor=0) {
         if (budget && lines!==paths && !fits(lines)) return {value:0};
         const strokes=lines.map(sampled);
-        const deferInk=cells && timed && !quick && floor>0;
-        const rendered=render({char,strokes,layers,pathOnly:true,withBounds:timed && !quick && !deferInk});
+        const deferInk=cells && timed && !quick && !fixedPaper && floor>0;
+        const rendered=render({char,strokes,layers,pathOnly:true,withBounds:timed && !quick && !deferInk && !fixedPaper});
         const {path,wobble}=rendered;
         let {parts,length,grid,bars,counts,persistent,points,active,original}=features(path);
         let loss=.8*Math.max(0,Math.abs(Math.log(length/target.length))-.11);
@@ -501,14 +527,23 @@
             // Placement penalties cannot rescue an already rejected grid fit.
             if (deferInk && reject((1-loss-split)*(1-wobble), floor)) return {value:0};
             const {origin,bounds}=deferInk ? render({char,strokes,layers,inkOnly:true}) : rendered;
-            const box=quick ? path.bounds : bounds;
-            const offset=(quick ? path.origin : origin).map((v,k)=>(v+box[k]/2-128)/256);
+            const box=quick || fixedPaper ? path.bounds : bounds;
+            const offset=(quick || fixedPaper ? path.origin : origin).map((v,k)=>(v+box[k]/2-128)/256);
             const distance=Math.hypot(...offset.map(v=>Math.round(v*512)))/512;
             const scale=Math.hypot(...box)*Math.max(...ref.bounds)/(179.2*Math.hypot(...ref.bounds));
-            const quantized=(scale<1?Math.floor:Math.ceil)(scale*1000);
+            let quantized=(scale<1?Math.floor:Math.ceil)(scale*1000);
+            const gap=Math.abs(quantized-1000);
+            if (fixedPaper && gap>100 && gap<440) {
+                const relief=Math.floor(Math.min((gap-100)*.35,(440-gap)/2));
+                const span=Math.max(...box)*1000/179.2;
+                quantized=quantized<1000 ? Math.min(quantized+relief,Math.ceil(span*Math.SQRT2))
+                                         : Math.max(quantized-relief,Math.floor(span/Math.SQRT2));
+            }
             const positionLoss=Math.max(0,distance-.02)/.1;
             const sizeLoss=Math.max(0,Math.abs(quantized-1000)/1000-.05)/.26;
-            const value=(1-loss-split)*(1-wobble)/(1+positionLoss**2)/(1+sizeLoss**2);
+            const penalty=v=>v*v*(fixedPaper ? Math.min(1,.25+v*v/3) : 1);
+            const factor=fixedPaper && char==="非" ? centralGapFactor(path.pixels) : 1;
+            const value=factor*(1-loss-split)*(1-wobble)/(1+penalty(positionLoss))/(1+penalty(sizeLoss));
             return {lines,parts,path,extra,value,offset,scale,active,grid,points};
         }
         return {lines,parts,path,extra,value:(1-loss)*(1-wobble)-.055*extra};

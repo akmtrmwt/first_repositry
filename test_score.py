@@ -20,6 +20,24 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(placement(9750, (0, 0), 1.31), 4875)
         self.assertLess(placement(9750, (.05, 0), 1), 9750)
 
+    def test_duel5(self):
+        from diagnose_asai import baseline
+        from local_score import score
+        self.assertEqual(placement(9750, (.05, 0), 1, side=179), 9497)
+        self.assertEqual(placement(9750, (0, 0), 1.15, side=200), 9476)
+        images = dict(baseline()["images"], duel_rules=5)
+        fixed = score(images)
+        self.assertEqual(fixed["score"], 96.61)
+        self.assertEqual(score(dict(images, ink=None)), fixed)
+
+    def test_hi_central_gap(self):
+        from local_score import central_gap_factor
+        mask = np.zeros((128, 128))
+        mask[20:95, [50, 76]] = 1
+        self.assertEqual(central_gap_factor(mask), 1)
+        mask[35:45, 55:72] = 1
+        self.assertAlmostEqual(central_gap_factor(mask), .55)
+
     def test_fragmentation(self):
         ref = np.zeros((128, 128))
         ref[40:44, 10:80] = 1

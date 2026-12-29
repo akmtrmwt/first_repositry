@@ -15,7 +15,7 @@ from optimize_site import SEARCH
 from site_catalog import WINDOWS_CATALOG, load, route_id
 from site_routes import measure
 from skeleton import thin
-from windows_routes import bind, read_refs, save
+from windows_routes import bind, read_refs, save, uses_custom_model
 
 
 def skeleton(ref):
@@ -223,7 +223,7 @@ def main():
         handle = renderer(browser, font_file(args.font))
         counts = {}
         for char in dict.fromkeys(args.chars or rows):
-            if char == "氏" and route_id(rows[char]) == "5ec4a668068b4804959e":
+            if uses_custom_model(rows[char]):
                 # Font-only ZIPs do not encode the current custom model.
                 continue
             if char in excluded or rows[char]["score"] >= args.goal:
@@ -240,8 +240,13 @@ def main():
                 row = rows[char]
                 row = dict(row, **measure(pinned, char, row["paths"]))
                 if args.by_cause:
-                    rows[char] = optimize_cause(pinned, row, args.goal)
-                    print(char, row["score"], "->", rows[char]["score"], flush=True)
+                    for start, stages in ((101, 8), (109, 7), (116, 6), (130, 8)):
+                        row = optimize_cause(pinned, row, args.goal, start=start, stages=stages)
+                        if row["score"] >= args.goal:
+                            break
+                    previous = rows[char]
+                    rows[char] = row
+                    print(char, previous["score"], "->", row["score"], flush=True)
                     continue
                 if args.cells or args.cells_budget:
                     rows[char] = optimize_cells(pinned, row, args.goal, budget=args.cells_budget)

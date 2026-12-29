@@ -8,6 +8,12 @@ from diagnose_asai import baseline
 
 
 class WindowsRoutesTests(unittest.TestCase):
+    def test_custom_route_keeps_site_score(self):
+        row = w.load(w.WINDOWS_CATALOG)["氏"]
+        self.assertTrue(w.uses_custom_model(row))
+        self.assertIs(w.evaluate(None, row, None, True), row)
+        self.assertFalse(w.uses_custom_model(dict(row, paths=[])))
+
     def test_export_and_read(self):
         ref = baseline()["images"]["ref"]
         handle = Mock()
