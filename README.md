@@ -128,7 +128,7 @@ Windows の `duel.py` は [Windows向け経路](profiles/site-windows.jsonl) を
 [Windowsでの予測得点一覧](docs/windows-scores.csv) の before と after は同じWindowsのお手本で採点した最適化前後の値です。
 ほかのOSでは従来の `profiles/site.jsonl` を使います。`audit_duel.py --current` も同じ基準です。
 
-[中心線の逆算と検証結果](docs/windows-9995.md) ではWindows基準のローカル予測で13字が99.95点に達しました。一括探索は99.50点で次の文字に進みます。通常の対戦では計算済みの経路を読み込むため、再探索は不要です。
+[中心線の逆算と検証結果](docs/windows-9995.md) ではWindows基準のローカル予測で13字が99.95点に達しました。[16領域の探索結果](docs/windows-cells-pass.csv) を反映した全1,068字の平均は99.138点です。一括探索は99.50点で次の文字に進みます。通常の対戦では計算済みの経路を読み込むため、再探索は不要です。
 
 ## Windowsのお手本で全字を再採点・最適化（任意）
 
@@ -153,3 +153,8 @@ python windows_routes.py
 
 対戦時は `python duel.py --practice-once --show --catalog runs/windows/site.jsonl` のように指定します。
 `--catalog` 指定時はOSによる自動選択より指定ファイルを優先します。
+
+
+### 月間TOP100のレート監視
+
+別の端末で `python watch_ratings.py` を起動すると、10分ごとに全国対戦の公開ランキングを確認します。[通知の設定と照合の制約](docs/watch-ratings.md) を参照してください。
