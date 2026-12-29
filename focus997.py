@@ -1,4 +1,4 @@
-"""Concentrated Windows route search from a fixed 99.45–99.49 snapshot."""
+"""Concentrated Windows route search from a fixed score band."""
 import argparse
 from copy import copy
 import json
@@ -12,9 +12,17 @@ from site_catalog import DUEL_SPEED, load, route_id
 GOAL = 99.70
 
 
-def cohort(rows):
-    return sorted((r for r in rows.values() if 99.45 <= r["score"] < 99.50),
+def cohort(rows, low=99.45, high=99.50):
+    return sorted((r for r in rows.values() if low <= r["score"] < high and not j.uses_custom_model(r)),
                   key=lambda r: r["points"])
+
+
+def select(rows, next_band):
+    if not next_band:
+        return cohort(rows)
+    if any(r["score"] < 99.30 for r in rows.values()):
+        raise ValueError("99.30 floor not reached")
+    return cohort(rows, 99.50, 99.60)
 
 
 def extended(args, state):
@@ -53,7 +61,7 @@ def optimize(task):
                 budget=True, plateau=True, variant=getattr(args, "seed", 17001)+i, fine=True, cells=True,
                 joint=True, refine=True, redraw=True, rebuild=i%3!=2, coupled=i%2==1,
                 priority="auto" if dual else None, rounds=args.rounds,
-                goal=goal/100, limit=9, speed=DUEL_SPEED))
+                diverse=getattr(args, "diverse", False), goal=goal/100, limit=9, speed=DUEL_SPEED))
             if paths != start["paths"]:
                 trial = check(h, c, paths)
                 if trial and trial["score"] >= state["row"]["score"]:
@@ -79,12 +87,19 @@ if __name__ == "__main__":
     p.add_argument("--passes", type=int, default=8)
     p.add_argument("--rounds", type=int, default=260)
     p.add_argument("--chars")
+    p.add_argument("--diverse", action="store_true")
+    p.add_argument("--next-band", action="store_true",
+                   help="Fit 99.50–99.59 only after all scores reach 99.30")
     p.add_argument("--deepen", action="store_true",
                    help="Add up to 20 passes for scores of 99.56 or higher below goal")
     args = p.parse_args()
     if min(args.rounds, args.passes, args.workers) <= 0:
         p.error("workers, passes and rounds must be positive")
-    rows = cohort(load(args.out/"base.jsonl"))
+    catalog = load(args.out/"base.jsonl")
+    try:
+        rows = select(catalog, args.next_band)
+    except ValueError as exc:
+        p.error(str(exc))
     if args.chars:
         rows = [r for r in rows if r["char"] in args.chars]
     with multiprocessing.Pool(args.workers, initializer=j.init, initargs=(args.font,args.refs)) as pool:

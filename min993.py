@@ -22,6 +22,7 @@ if __name__ == "__main__":
     p.add_argument("--rounds", type=int, default=260)
     p.add_argument("--seed", type=int, default=18000)
     p.add_argument("--chars")
+    p.add_argument("--diverse", action="store_true")
     args = p.parse_args()
     args.target = 99.30
     rows = cohort(load(args.out/"base.jsonl"))

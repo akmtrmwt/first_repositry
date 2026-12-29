@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, diverse=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -81,6 +81,9 @@
         }
         return Math.min(.28,penalty);
     }
+    // The same skeleton pixels recur across local edits. Cache their disk
+    // moments only where no pixel in the radius-five neighborhood changed.
+    const dirty=new Uint8Array(size);
     function features(image, anchor=null) {
         const mask = new Uint8Array(size), active = [], removed = [];
         for (let i=0;i<size;i++) if (image.pixels[i]>=115) {
@@ -116,11 +119,25 @@
             ratio(ref.bounds,k)/ratio(image.bounds,k))));
         const grid = new Float64Array(48);
         const bars=[], points=[];
+        const cached=anchor?.moments;
+        if (cached) {
+            dirty.fill(0);
+            for (const p of anchor.active) if (!mask[p])
+                for (const m of disk) dirty[p+m[0]]=1;
+            for (const p of active) if (!anchor.skeleton[p])
+                for (const m of disk) dirty[p+m[0]]=1;
+        }
+        const moments=diverse && joint && !anchor && image!==ref ? new Int32Array(size*3) : null;
         let length=0;
         for (const p of active) {
             let xx=0,yy=0,xy=0;
-            for (const m of disk) if (mask[p+m[0]]) {
+            if (cached && !dirty[p]) {
+                xx=cached[3*p]; yy=cached[3*p+1]; xy=cached[3*p+2];
+            } else for (const m of disk) if (mask[p+m[0]]) {
                 xx+=m[1]; yy+=m[2]; xy+=m[3];
+            }
+            if (moments) {
+                moments[3*p]=xx; moments[3*p+1]=yy; moments[3*p+2]=xy;
             }
             const sum=Math.max(1,xx+yy), u=(xx-yy)/sum, v=2*xy/sum;
             const weight=(1+.28*v*v)*Math.min(1,140/sum);
@@ -135,7 +152,7 @@
                 }
         }
         for (const b of bars) b.width=b.right-b.left;
-        return {original,parts,length,points,active,grid:grid.map(v=>v/length),persistent,
+        return {original,parts,length,points,active,moments,skeleton:mask,grid:grid.map(v=>v/length),persistent,
             counts:timed && crossings(image.pixels),
             bars:bars.filter(b=>b.width>=30 && b.n>.45*b.width).sort((a,b)=>a.h-b.h || a.width-b.width)};
     }
@@ -550,7 +567,8 @@
             const penalty=v=>v*v*(fixedPaper ? Math.min(1,.25+v*v/3) : 1);
             const factor=fixedPaper && char==="非" ? centralGapFactor(path.pixels) : 1;
             const value=factor*(1-loss-split)*(1-wobble)/(1+penalty(positionLoss))/(1+penalty(sizeLoss));
-            return {lines,parts,path,extra,value,offset,scale,active,grid,points,disagreement,layoutLoss:result.layoutLoss};
+            return {lines,parts,path,extra,value,offset,scale,active,grid,points,disagreement,
+                moments:result.moments,skeleton:result.skeleton,layoutLoss:result.layoutLoss};
         }
         return {lines,parts,path,extra,value:(1-loss)*(1-wobble)-.055*extra};
     }
@@ -1111,7 +1129,10 @@
             if (winner.value>=goal) return winner;
             const delta=next.grid.map((v,k)=>v-state.grid[k]);
             if (!delta.some(v=>Math.abs(v)>1e-8)) continue;
-            const key=next.grid[0]+next.grid[22]+next.grid[47];
+            // Edits in other cells can leave all three legacy samples unchanged.
+            // Keep distinct residuals for joint fitting, even on short strokes.
+            const key=diverse ? next.grid.join(",")+":"+next.disagreement :
+                next.grid[0]+next.grid[22]+next.grid[47];
             if (seen.has(key)) continue;
             seen.add(key);
             const px=trial[index].find((p,j)=>p!==state.lines[index]?.[j]) ?? trial[index][0];

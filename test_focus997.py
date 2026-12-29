@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import joint_routes as j
-from focus997 import cohort, extended, optimize
+from focus997 import cohort, extended, optimize, select
 from site_catalog import WINDOWS_CATALOG, load
 
 
@@ -14,6 +14,15 @@ class FocusTest(unittest.TestCase):
         rows = {c: dict(char=c, score=s, points=n) for n, (c,s) in enumerate(
             zip("一二三四五", [99.44,99.45,99.49,99.50,99.70]))}
         self.assertEqual([r["char"] for r in cohort(rows)], ["二","三"])
+
+    def test_next_band_waits_for_floor_and_skips_custom_reference(self):
+        rows = {c: dict(char=c, score=s, points=n) for n, (c,s) in enumerate(
+            zip("一二三四五氏", [99.29, 99.49, 99.50, 99.59, 99.60, 99.50]))}
+        with self.assertRaisesRegex(ValueError, "floor"):
+            select(rows, True)
+        rows["一"]["score"] = 99.30
+        self.assertEqual([r["char"] for r in select(rows, True)], ["三","四"])
+        self.assertEqual([r["char"] for r in select(rows, False)], ["二"])
 
     def test_extension_thresholds(self):
         args = SimpleNamespace(deepen=True, passes=8, rounds=260)
