@@ -573,6 +573,14 @@
             (path.origin[k]+path.bounds[k]/2+(v-63.5)*scale)*100/256)));
     }
     let best=evaluate(paths);
+    if (priority==="auto") {
+        const losses=Array.from({length:16},(_,cell)=>{
+            const i=3*cell;
+            return .28*Math.abs(best.grid[i+2]-target.grid[i+2])+
+                .31*Math.hypot(best.grid[i]-target.grid[i],best.grid[i+1]-target.grid[i+1]);
+        });
+        priority=Array.from(losses.keys()).sort((a,b)=>losses[b]-losses[a]).slice(0,4);
+    }
     if (pixelStep) return solvePixels(best);
     // Discrete response matrix: each column records exactly which thinned
     // pixels flip for one coordinate displacement. Solve for a sparse set
