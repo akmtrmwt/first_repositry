@@ -1,0 +1,113 @@
+"""Resume offline Windows route optimization, keeping the best validated inputs."""
+import argparse
+import hashlib
+import json
+import multiprocessing
+from pathlib import Path
+import shutil
+import time
+
+from playwright.sync_api import sync_playwright
+
+from diagnose_asai import font_file
+from inverse_strokes import accept
+from local_score import renderer
+from optimize_site import SEARCH
+from site_catalog import WINDOWS_CATALOG, load, route_id, validate
+from windows_routes import bind, read_refs, save, uses_custom_model
+
+
+def optimize(handle, row, variant, rounds, goal=99.5):
+    if row["score"] >= goal or uses_custom_model(row):
+        return row
+    paths = handle.evaluate(SEARCH, dict(char=row["char"], paths=row["paths"],
+        fine=True, cells=True, timed=True, budget=True, joint=True, plateau=True,
+        rounds=rounds, variant=variant, goal=goal/100))
+    return accept(handle, row, paths, "joint")
+
+
+def init(font, refs):
+    global browser, render, models, pw
+    pw = sync_playwright().start()
+    browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+    render = renderer(browser, font)
+    models = read_refs(refs)[0]
+
+
+def work(task):
+    row, variant, rounds, goal = task
+    char = row["char"]
+    handle = bind(render, char, models[char])
+    try:
+        best = optimize(handle, row, variant, rounds, goal)
+        return best
+    finally:
+        handle.dispose()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--refs", type=Path, required=True)
+    parser.add_argument("--font", type=Path)
+    parser.add_argument("--catalog", type=Path, default=WINDOWS_CATALOG)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--goal", type=float, default=99.5)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--rounds", type=int, default=340)
+    parser.add_argument("--passes", type=int, default=2)
+    parser.add_argument("--limit", type=int, default=1068)
+    parser.add_argument("--start", type=int, default=200)
+    args = parser.parse_args()
+    if not 0 < args.goal <= 99.95 or min(args.workers,args.rounds,args.passes,args.limit) < 1 or args.start < 7:
+        parser.error("invalid budget, goal or variant")
+    rows = load(args.catalog)
+    read_refs(args.refs)
+    font = font_file(args.font)
+    args.out.mkdir(parents=True, exist_ok=True)
+    settings = dict(goal=args.goal, rounds=args.rounds, start=args.start, limit=args.limit,
+                    catalog=hashlib.sha256(args.catalog.read_bytes()).hexdigest(),
+                    refs=hashlib.sha256(args.refs.read_bytes()).hexdigest(),
+                    search=hashlib.sha256(SEARCH.encode()).hexdigest())
+    stamp = args.out / "settings.json"
+    if stamp.exists() and json.loads(stamp.read_text()) != settings:
+        parser.error("inputs changed, specify a new --out directory")
+    output = args.out / "routes.jsonl"
+    if output.resolve() == args.catalog.resolve():
+        parser.error("choose a separate output directory")
+    stamp.write_text(json.dumps(settings))
+    order = sorted((c for c,r in rows.items() if r["score"] < args.goal and not uses_custom_model(r)),
+                   key=lambda c: -rows[c]["score"])[:args.limit]
+    start = time.monotonic()
+    with multiprocessing.Pool(args.workers, initializer=init, initargs=(font,args.refs)) as pool:
+        for variant in range(args.start, args.start+args.passes):
+            folder = args.out / str(variant)
+            folder.mkdir(exist_ok=True)
+            todo = []
+            for c in order:
+                if rows[c]["score"] >= args.goal:
+                    continue
+                path = folder / (c+".json")
+                if not path.exists():
+                    todo.append((rows[c],variant,args.rounds,args.goal))
+                    continue
+                data = json.loads(path.read_text(encoding="utf8"))
+                if data["input"] != route_id(rows[c]) or data["row"]["char"] != c:
+                    raise ValueError(f"stale result for {c}")
+                validate(data["row"])
+                rows[c] = data["row"]
+            for i, best in enumerate(pool.imap_unordered(work, todo),1):
+                c = best["char"]
+                path = folder / (c+".json")
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(dict(input=route_id(rows[c]),row=best)))
+                tmp.replace(path)
+                rows[c] = best
+                if i%25==0 or i==len(todo):
+                    hits = sum(r["score"]>=args.goal for r in rows.values())
+                    print(variant,i,len(todo),hits,round(time.monotonic()-start,1),flush=True)
+                    save(rows,output)
+            save(rows,output)
+
+
+if __name__ == "__main__":
+    main()

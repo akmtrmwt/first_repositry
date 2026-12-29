@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -81,7 +81,7 @@
         }
         return Math.min(.28,penalty);
     }
-    function features(image) {
+    function features(image, anchor=null) {
         const mask = new Uint8Array(size), active = [], removed = [];
         for (let i=0;i<size;i++) if (image.pixels[i]>=115) {
             mask[i]=1;
@@ -109,6 +109,9 @@
             }
         } while (active.length<before);
         if (inverse) return active;
+        if (anchor && active.length===anchor.active.length &&
+                image.bounds.every((v,k)=>v===anchor.path.bounds[k]) &&
+                active.every((v,k)=>v===anchor.active[k])) return null;
         const stretch = [0,1].map(k=>Math.max(1/1.28,Math.min(1.28,
             ratio(ref.bounds,k)/ratio(image.bounds,k))));
         const grid = new Float64Array(48);
@@ -143,17 +146,16 @@
         const db=new Float64Array(b.length/5).fill(400);
         // Inspect nearby buckets first. A pair farther than both current
         // nearest distances cannot change either side of the comparison.
-        const buckets=new Map();
-        const key=(x,y)=>Math.floor(x/5)+256*Math.floor(y/5);
+        const buckets=new Array(1024);
+        const key=(x,y)=>Math.floor(x/5)+32*Math.floor(y/5)+264;
         for (let j=0;j<b.length;j+=5) {
             const k=key(b[j],b[j+1]);
-            if (!buckets.has(k)) buckets.set(k,[]);
-            buckets.get(k).push(j);
+            (buckets[k] ??= []).push(j);
         }
         for (let i=0;i<a.length;i+=5) {
             const k=key(a[i],a[i+1]);
             for (let y=-1;y<=1;y++) for (let x=-1;x<=1;x++) {
-                const group=buckets.get(k+256*y+x);
+                const group=buckets[k+32*y+x];
                 if (!group) continue;
                 for (const j of group) {
                     const dx=a[i]-b[j],dy=a[i+1]-b[j+1];
@@ -484,13 +486,16 @@
         return 1-.45*Math.max(0,Math.min(1,(excess-48)/70));
     }
 
-    function evaluate(lines, floor=0) {
+    function evaluate(lines, floor=0, anchor=null) {
         if (budget && lines!==paths && !fits(lines)) return {value:0};
         const strokes=lines.map(sampled);
         const deferInk=cells && timed && !quick && !fixedPaper && floor>0;
         const rendered=render({char,strokes,layers,pathOnly:true,withBounds:timed && !quick && !deferInk && !fixedPaper});
         const {path,wobble}=rendered;
-        let {parts,length,grid,bars,counts,persistent,points,active,original}=features(path);
+        const result=features(path,anchor);
+        if (!result) return {value:0};
+        let {parts,length,grid,bars,counts,persistent,points,active,original}=result;
+        let disagreement=0;
         let loss=.8*Math.max(0,Math.abs(Math.log(length/target.length))-.11);
         for (let i=0;i<48;i+=3)
             loss+=.28*Math.abs(grid[i+2]-target.grid[i+2])+
@@ -509,13 +514,13 @@
             if (variant>=7) {
                 // Agreement and placement can only decrease the layout score.
                 if (reject(1-loss*(1-balance/2), floor)) return {value:0,grid};
-                const disagreement=agreementLoss(target.points,points);
+                disagreement=agreementLoss(target.points,points);
                 // When the two losses tie, a strict maximum can block both
                 // edits. Briefly favor their mean before restoring the maximum.
                 loss=Math.max(loss,disagreement)+(plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement)
                     -balance*Math.abs(loss-disagreement)/2;
             }
-            if (original) {
+            if (original && !anchor) {
                 if (reject(1-loss, floor)) return {value:0,grid};
                 parts=groups(original);
                 extra=Math.max(0,parts.length-target.parts.length);
@@ -544,7 +549,7 @@
             const penalty=v=>v*v*(fixedPaper ? Math.min(1,.25+v*v/3) : 1);
             const factor=fixedPaper && char==="非" ? centralGapFactor(path.pixels) : 1;
             const value=factor*(1-loss-split)*(1-wobble)/(1+penalty(positionLoss))/(1+penalty(sizeLoss));
-            return {lines,parts,path,extra,value,offset,scale,active,grid,points};
+            return {lines,parts,path,extra,value,offset,scale,active,grid,points,disagreement};
         }
         return {lines,parts,path,extra,value:(1-loss)*(1-wobble)-.055*extra};
     }
@@ -823,6 +828,83 @@
         pair[winner.i]=winner.line;
         return pair;
     }
+    // Approximate the joint effect of many edits on distinct strokes. Grid
+    // deltas are additive only locally, so render every finalist again.
+    function combine(state) {
+        const pool=[], seen=new Set(), n=state.lines.length;
+        const base=state.grid.map((v,k)=>v-target.grid[k]);
+        let winner=state;
+        for (let step=0;step<rounds;step++) {
+            const trial=step%3===0 ? mismatchMove(state,step>>1) :
+                step%3===1 ? cellMove(state,step) : guidedMove(state,step);
+            if (!trial || trial.length<n || trial.length>n+1) continue;
+            const index=trial.findIndex((line,k)=>line!==state.lines[k]);
+            if (index<0 || (index<n && trial.length!==n)) continue;
+            const next=evaluate(trial,state.value-.008,state);
+            if (!next.lines || next.value<state.value-.008) continue;
+            if (next.value>winner.value) {
+                const checked=evaluate(trial,winner.value);
+                if (checked.value>winner.value) winner=checked;
+            }
+            if (winner.value>=goal) return winner;
+            const delta=next.grid.map((v,k)=>v-state.grid[k]);
+            if (!delta.some(v=>Math.abs(v)>1e-8)) continue;
+            const key=next.grid[0]+next.grid[22]+next.grid[47];
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const px=trial[index].find((p,j)=>p!==state.lines[index]?.[j]) ?? trial[index][0];
+            pool.push({index,line:trial[index],delta,loss:next.disagreement-state.disagreement,px});
+        }
+        if (pool.length<2) return winner;
+        function cost(grid,loss) {
+            let total=0;
+            for (let k=0;k<48;k+=3)
+                total+=.31*Math.sqrt(grid[k]**2+grid[k+1]**2)+.28*Math.abs(grid[k+2]);
+            return Math.max(total,loss)+.04*Math.min(total,loss);
+        }
+        const scratch=new Float64Array(48);
+        for (let run=0;run<16;run++) {
+            const grid=base.slice(), chosen=new Map();
+            let loss=state.disagreement, current=cost(grid,loss), low=current, edits=[];
+            const steps=pool.length*16;
+            for (let t=0;t<steps;t++) {
+                const edit=pool[Math.floor(random()*pool.length)];
+                const slot=edit.index===n ? edit : edit.index;
+                if (run%2 && !chosen.has(slot)) {
+                    let conflict=false;
+                    for (const other of chosen.values()) {
+                        if ((edit.px[0]-other.px[0])**2+(edit.px[1]-other.px[1])**2<36) {conflict=true;break;}
+                    }
+                    if (conflict) continue;
+                }
+                const prev=chosen.get(slot), add=prev===edit ? null : edit;
+                const nextLoss=loss+(add?.loss??0)-(prev?.loss??0);
+                for (let k=0;k<48;k++) scratch[k]=grid[k]+(add?add.delta[k]:0)-(prev?prev.delta[k]:0);
+                const value=cost(scratch,nextLoss);
+                const heat=(run%3===0?.00015:.00045)*(1-t/steps)**3;
+                if (value>current && random()>Math.exp((current-value)/heat)) continue;
+                if (add) chosen.set(slot,edit);
+                else chosen.delete(slot);
+                grid.set(scratch);
+                loss=nextLoss;
+                current=value;
+                if (value<low) {
+                    low=value;
+                    edits=Array.from(chosen.values());
+                }
+            }
+            const trial=state.lines.slice();
+            for (const e of edits) {
+                if (e.index===n) trial.push(e.line);
+                else trial[e.index]=e.line;
+            }
+            const next=evaluate(trial,winner.value);
+            if (next.value>winner.value) winner=next;
+            if (winner.value>=goal) break;
+        }
+        return winner;
+    }
+    if (joint) return combine(best).lines;
     for (let step=0;step<rounds;step++) {
         let trial=null;
         if (balance && step===Math.floor(rounds*.4)) {

@@ -23,9 +23,13 @@ Windows では起動時の「対戦用の描画経路」の末尾が `site-windo
 [得点一覧](windows-scores.csv) は Windows Chromium 161.0.8219.4 の配布フォントのお手本と、Linux Chromium の描画を組み合わせたローカル予測。
 [98点版のマウス再生](windows-replay.csv) も同じお手本とオフラインのブラウザで測定した。実サイトの更新やブラウザの描画条件で結果は変わり得る。
 
-### 全国対戦ルール5と104字の原因別探索
+### 99.50点に向けた同時調整
 
-[得点一覧](windows-scores.csv) は「氏」の修正後（`84217b8`）の経路と現在の経路を、どちらも[ルール5](windows-rules5.md)で評価した。全体で112字の経路が改善した。[旧予測で99点未満の104字](windows-cause.csv)のうち、104字で経路が改善し、82字が99点以上になった。previous_prediction は旧予測、score_before と score_after はルール5での比較。
+[探索方法](windows-joint.md) と [得点一覧](windows-scores.csv) は `c1429ff` を起点とします。全1,068字のうち123字が改善し、平均99.187点、99点以上は1,046字、99.50点以上は75字です。
+
+### 全国対戦ルール5と104字の原因別探索（過去の結果）
+
+「氏」の修正後（`84217b8`）の経路と `c1429ff` の経路を、どちらも[ルール5](windows-rules5.md)で評価した。全体で112字の経路が改善した。[旧予測で99点未満の104字](windows-cause.csv)のうち、104字で経路が改善し、82字が99点以上になった。previous_prediction は旧予測、score_before と score_after はルール5での比較。
 
 [配信版との照合](windows-v5-check.csv) は全1,068字で差が0.00点だった。配信版をオフラインで実行し、[「氏」](windows-uji.md) は専用お手本、他の文字にはWindowsのお手本を使った。
 
