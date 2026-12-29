@@ -20,6 +20,11 @@ class JointTests(unittest.TestCase):
         selected = select_band(rows, 99, 99.30, 10)
         self.assertEqual(selected, ["左", "下"])
         self.assertEqual(select_band(rows, 99, 99.30, 1), ["左"])
+        self.assertEqual(select_band(rows, 99, 99.30, 1, "上下下"), ["下"])
+        with self.assertRaises(ValueError):
+            select_band(rows, 99, 99.30, 1, "下外")
+        with self.assertRaises(ValueError):
+            select_band(rows, 99, 99.30, 1, "")
         rows["左"]["score"] = 99.43
         self.assertEqual(selected, ["左", "下"])
 

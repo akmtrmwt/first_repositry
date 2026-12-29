@@ -51,10 +51,13 @@ def work(task):
         handle.dispose()
 
 
-def select_band(rows, low, high, limit):
+def select_band(rows, low, high, limit, chars=None):
     """Choose the initial cohort once, even if scores later cross the upper bound."""
-    eligible = (c for c, row in rows.items()
-                if low <= row["score"] < high and not uses_custom_model(row))
+    allowed = set(rows) if chars is None else set(chars)
+    if not allowed or not allowed.issubset(rows):
+        raise ValueError("対象文字の指定が空か、お手本にない文字が含まれます")
+    eligible = (c for c, row in rows.items() if c in allowed
+                and low <= row["score"] < high and not uses_custom_model(row))
     return sorted(eligible, key=lambda c: -rows[c]["score"])[:limit]
 
 
@@ -73,6 +76,7 @@ def main():
     parser.add_argument("--refine", action="store_true", help="再描画した候補に残りの修正を再適用する")
     parser.add_argument("--band", type=float, nargs=2, metavar=("LOW", "HIGH"),
                         help="初期得点がLOW以上HIGH未満の文字を対象にする")
+    parser.add_argument("--chars", help="指定した文字の中から対象を選ぶ")
     args = parser.parse_args()
     low, high = args.band or (0, args.goal)
     if not 0 <= low < high <= args.goal:
@@ -80,6 +84,10 @@ def main():
     if not 0 < args.goal <= 99.95 or min(args.workers,args.rounds,args.passes,args.limit) < 1 or args.start < 7:
         parser.error("invalid budget, goal or variant")
     rows = load(args.catalog)
+    try:
+        order = select_band(rows, low, high, args.limit, args.chars)
+    except ValueError as error:
+        parser.error(str(error))
     read_refs(args.refs)
     font = font_file(args.font)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -87,6 +95,8 @@ def main():
                     catalog=hashlib.sha256(args.catalog.read_bytes()).hexdigest(),
                     refs=hashlib.sha256(args.refs.read_bytes()).hexdigest(),
                     search=hashlib.sha256(SEARCH.encode()).hexdigest())
+    if args.chars is not None:
+        settings["chars"] = sorted(set(args.chars))
     if args.band:
         settings["band"] = args.band
     stamp = args.out / "settings.json"
@@ -96,7 +106,6 @@ def main():
     if output.resolve() == args.catalog.resolve():
         parser.error("choose a separate output directory")
     stamp.write_text(json.dumps(settings))
-    order = select_band(rows, low, high, args.limit)
     start = time.monotonic()
     with multiprocessing.Pool(args.workers, initializer=init, initargs=(font,args.refs)) as pool:
         for variant in range(args.start, args.start+args.passes):
