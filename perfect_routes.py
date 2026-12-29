@@ -155,6 +155,18 @@ def select(handle, row, ref, candidates, goal=GOAL):
     return best
 
 
+def optimize_cells(handle, row, goal=GOAL):
+    """Use grid loss to propose edits, then gate each batch on full timed scoring."""
+    for variant in range(51, 61):
+        if row["score"] >= goal:
+            break
+        paths = handle.evaluate(SEARCH, dict(
+            char=row["char"], paths=row["paths"], timed=True, fine=True,
+            cells=True, variant=variant, rounds=500, goal=goal/100))
+        row = accept(handle, row, paths, "cells")
+    return row
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refs", required=True, type=Path)
@@ -167,7 +179,9 @@ def main():
 
     parser.add_argument("--limit", type=int, default=33)
     parser.add_argument("--goal", type=float, default=GOAL)
-    parser.add_argument("--thorough", action="store_true", help="候補数と再探索回数を増やす")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cells", action="store_true", help="4×4領域の減点を使って探索する")
+    mode.add_argument("--thorough", action="store_true", help="候補数と再探索回数を増やす")
     args = parser.parse_args()
     if not 0 < args.goal <= 99.95:
         parser.error("目標は0点より大きく99.95点以下にしてください")
@@ -199,6 +213,10 @@ def main():
             try:
                 row = rows[char]
                 row = dict(row, **measure(pinned, char, row["paths"]))
+                if args.cells:
+                    rows[char] = optimize_cells(pinned, row, args.goal)
+                    print(char, row["score"], "->", rows[char]["score"], flush=True)
+                    continue
                 ref = refs[char]
                 if char == "未" and route_id(row) == "b6f8d710d5f1a191eae3":
                     candidates = [fit_mi(pinned, row, ref)]

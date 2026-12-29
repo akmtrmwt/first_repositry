@@ -1,9 +1,9 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
-from perfect_routes import complexity, optimal_box, priority, select
+from perfect_routes import optimize_cells, complexity, optimal_box, priority, select
 from site_catalog import WINDOWS_CATALOG, load
 
 
@@ -27,6 +27,16 @@ class PerfectRouteTests(unittest.TestCase):
                 "perfect_routes.mismatch", side_effect=[3, 4]):
             result = select(None, row, {"pixels": np.zeros(128**2)}, [[[[10, 10], [15, 15]]]])
             self.assertIs(result, row)
+
+    def test_cell_search_uses_full_score_and_stops_at_goal(self):
+        handle = Mock()
+        row = {"char": "交", "paths": [], "score": 98.63}
+        improved = dict(row, score=99.50)
+        with patch("perfect_routes.accept", side_effect=[row, improved]):
+            self.assertIs(optimize_cells(handle, row), improved)
+        self.assertEqual(handle.evaluate.call_count, 2)
+        self.assertTrue(handle.evaluate.call_args.args[1]["cells"])
+        self.assertIs(optimize_cells(None, improved), improved)
 
     def test_order(self):
         mask = np.eye(128, dtype=bool)

@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, caps=false, diagonal=false, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, caps=false, diagonal=false, residual=false, split=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -450,7 +450,7 @@
             const positionLoss=Math.max(0,distance-.02)/.1;
             const sizeLoss=Math.max(0,Math.abs(quantized-1000)/1000-.05)/.26;
             const value=(1-loss-split)*(1-wobble)/(1+positionLoss**2)/(1+sizeLoss**2);
-            return {lines,parts,path,extra,value,offset,scale,active};
+            return {lines,parts,path,extra,value,offset,scale,active,grid};
         }
         return {lines,parts,path,extra,value:(1-loss)*(1-wobble)-.055*extra};
     }
@@ -603,9 +603,57 @@
         trial[i].splice(j,0,point);
         return trial;
     }
+    // Sample a cell by squared loss, then edit a nearby segment. Recompute
+    // weights after each accepted move because a single edit affects neighbors.
+    function cellMove(state, step) {
+        const {path,lines,grid}=state;
+        if (!state.weights) {
+            let total=0;
+            state.weights=Array.from({length:16},(_,cell)=>{
+                const i=3*cell;
+                const mass=.28*Math.abs(grid[i+2]-target.grid[i+2]);
+                const angle=.31*Math.hypot(grid[i]-target.grid[i],grid[i+1]-target.grid[i+1]);
+                return total+=(mass+angle)**2;
+            });
+        }
+        const pick=random()*state.weights[15];
+        const cell=state.weights.findIndex(w=>w>=pick);
+        const unit=Math.max(...path.bounds)/104/2.56;
+        const at=[cell%4,cell>>2].map((v,k)=>{
+            const stretch=ratio(ref.bounds,k)/ratio(path.bounds,k);
+            const delta=(v-1.5+random()-random())*26/Math.min(1.28,Math.max(1/1.28,stretch));
+            return (path.origin[k]+path.bounds[k]/2)/2.56+(delta+.5)*unit;
+        });
+        let i,j,dist=Infinity;
+        lines.forEach((line,l)=>line.forEach(([x,y],m)=>{
+            const d=(x-at[0])**2+(y-at[1])**2+random()*18;
+            if (d<dist) {dist=d;i=l;j=m;}
+        }));
+        const trial=lines.slice(), point=lines[i][j];
+        if (step%5===4) {
+            const move=random()<.25 ? splitAt : patchAt;
+            return move(trial,...point,random) ? trial : null;
+        }
+        const line=trial[i]=lines[i].slice();
+        const other=line[j===0 ? 1 : j-1];
+        const angle=Math.atan2(point[1]-other[1],point[0]-other[0])+
+            (step%3===0 ? 0 : Math.PI/2);
+        const amount=(random()*2-1)*[.06,.25,.7,1.4][step%4];
+        const offset=[amount*Math.cos(angle),amount*Math.sin(angle)];
+        const radius=step%3===1 ? 1 : 0;
+        for (let k=Math.max(0,j-radius);k<=Math.min(j+radius,line.length-1);k++)
+            line[k]=line[k].map((v,axis)=>round(v+offset[axis]*(k===j?1:.5)));
+        if (line.some(p=>p.some(v=>v<=0 || v>=100)) ||
+            !line.some(p=>Math.hypot(p[0]-line[0][0],p[1]-line[0][1])>=.25)) return null;
+        return trial;
+    }
     for (let step=0;step<rounds;step++) {
         let trial=null;
-        if (residual) {
+        if (cells) {
+            trial=cellMove(best,step);
+            if (!trial) continue;
+        }
+        else if (residual) {
             if (!best.errors) {
                 const actual=new Set(best.active), desired=new Set(target.active);
                 best.errors=target.active.filter(p=>!actual.has(p)).concat(best.active.filter(p=>!desired.has(p)));
