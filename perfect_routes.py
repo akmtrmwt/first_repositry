@@ -172,6 +172,21 @@ def optimize_cells(handle, row, goal=GOAL, *, budget=False):
     return row
 
 
+def optimize_cause(handle, row, goal=99, *, start=101, stages=8):
+    """Re-evaluate the limiting geometry metric whenever a route improves."""
+    for variant in range(start, start+stages):
+        if row["score"] >= goal:
+            break
+        report = {}
+        measure(handle, row["char"], row["paths"], report=report)
+        paths = handle.evaluate(SEARCH, dict(
+            char=row["char"], paths=row["paths"], timed=True, fine=True,
+            cells=True, budget=True, plateau=True, cause=report["branch"],
+            variant=variant, rounds=650, goal=goal/100))
+        row = accept(handle, row, paths, "cause")
+    return row
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refs", required=True, type=Path)
@@ -187,6 +202,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--cells", action="store_true", help="4×4領域の減点を使って探索する")
     mode.add_argument("--cells-budget", action="store_true", help="16領域の再探索で候補ごとに描画時間を制限する")
+    mode.add_argument("--by-cause", action="store_true", help="一致度と配置評価のうち低い方に合わせて探索")
     mode.add_argument("--thorough", action="store_true", help="候補数と再探索回数を増やす")
     args = parser.parse_args()
     if not 0 < args.goal <= 99.95:
@@ -206,6 +222,9 @@ def main():
         handle = renderer(browser, font_file(args.font))
         counts = {}
         for char in dict.fromkeys(args.chars or rows):
+            if char == "氏" and route_id(rows[char]) == "5ec4a668068b4804959e":
+                # Font-only ZIPs do not encode the current custom model.
+                continue
             if char in excluded or rows[char]["score"] >= args.goal:
                 continue
             pinned = bind(handle, char, refs[char])
@@ -219,6 +238,10 @@ def main():
             try:
                 row = rows[char]
                 row = dict(row, **measure(pinned, char, row["paths"]))
+                if args.by_cause:
+                    rows[char] = optimize_cause(pinned, row, args.goal)
+                    print(char, row["score"], "->", rows[char]["score"], flush=True)
+                    continue
                 if args.cells or args.cells_budget:
                     rows[char] = optimize_cells(pinned, row, args.goal, budget=args.cells_budget)
                     print(char, row["score"], "->", rows[char]["score"], flush=True)

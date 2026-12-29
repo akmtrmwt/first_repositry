@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from perfect_routes import optimize_cells, complexity, optimal_box, priority, select
+from perfect_routes import optimize_cause, optimize_cells, complexity, optimal_box, priority, select
 from site_catalog import WINDOWS_CATALOG, load
 
 
@@ -48,6 +48,22 @@ class PerfectRouteTests(unittest.TestCase):
         self.assertTrue(options[-1]["plateau"])
         self.assertEqual(options[-1]["rounds"], 1000)
         self.assertTrue(all(o["budget"] and o["goal"] == .99 for o in options))
+
+    def test_cause_switches_on_full_measurement(self):
+        handle = Mock()
+        row = {"char": "島", "score": 98.99, "paths": []}
+        goal = dict(row, score=99.0)
+        branches = iter(["agreement", "layout"])
+
+        def score(handle, char, paths, report):
+            report["branch"] = next(branches)
+
+        with patch("perfect_routes.measure", side_effect=score), patch(
+                "perfect_routes.accept", side_effect=[row, goal]):
+            self.assertIs(optimize_cause(handle, row), goal)
+        self.assertEqual([c.args[1]["cause"] for c in handle.evaluate.call_args_list],
+                         ["agreement", "layout"])
+        self.assertIs(optimize_cause(None, goal), goal)
 
     def test_order(self):
         mask = np.eye(128, dtype=bool)

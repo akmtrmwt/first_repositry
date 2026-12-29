@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, caps=false, diagonal=false, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, caps=false, diagonal=false, residual=false, split=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -482,12 +482,12 @@
                 +.36*Math.max(0,aspect-.12);
             if (variant>=7) {
                 // Agreement and placement can only decrease the layout score.
-                if (reject(1-loss, floor)) return {value:0};
+                if (reject(1-loss, floor)) return {value:0,grid};
                 const disagreement=agreementLoss(target.points,points);
                 loss=Math.max(loss,disagreement)+(plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement);
             }
             if (original) {
-                if (reject(1-loss, floor)) return {value:0};
+                if (reject(1-loss, floor)) return {value:0,grid};
                 parts=groups(original);
                 extra=Math.max(0,parts.length-target.parts.length);
                 if (extra) persistent=Math.max(0,groups(original,3).length-target.parts.length);
@@ -506,7 +506,7 @@
             const positionLoss=Math.max(0,distance-.02)/.1;
             const sizeLoss=Math.max(0,Math.abs(quantized-1000)/1000-.05)/.26;
             const value=(1-loss-split)*(1-wobble)/(1+positionLoss**2)/(1+sizeLoss**2);
-            return {lines,parts,path,extra,value,offset,scale,active,grid};
+            return {lines,parts,path,extra,value,offset,scale,active,grid,points};
         }
         return {lines,parts,path,extra,value:(1-loss)*(1-wobble)-.055*extra};
     }
@@ -715,10 +715,80 @@
             !line.some(p=>Math.hypot(p[0]-line[0][0],p[1]-line[0][1])>=.25)) return null;
         return trial;
     }
+    // Sample a reference point by its local mismatch in position and direction.
+    function mismatchMove(state,step) {
+        if (!state.targets) {
+            const a=target.points,b=state.points;
+            let total=0;
+            state.targets=[];
+            for (let i=0;i<a.length;i+=5) {
+                let dist=Infinity,nearest=0;
+                for (let j=0;j<b.length;j+=5) {
+                    const d=(a[i]-b[j])**2+(a[i+1]-b[j+1])**2+
+                        25*((a[i+2]-b[j+2])**2+(a[i+3]-b[j+3])**2);
+                    if (d<dist) {dist=d;nearest=j;}
+                }
+                if (!dist) continue;
+                total+=a[i+4]*Math.min(100,dist);
+                state.targets.push({i,j:nearest,total});
+            }
+        }
+        const last=state.targets.at(-1);
+        if (!last) return null;
+        const pick=random()*last.total;
+        const {i,j}=state.targets.find(t=>t.total>=pick);
+        const {path,lines,points}=state;
+        const unit=Math.max(...path.bounds)/104/2.56;
+        const at=[0,1].map(k=>(path.origin[k]+path.bounds[k]/2)/2.56+
+            ((points[j+k]-39)/Math.min(1.28,Math.max(1/1.28,ratio(ref.bounds,k)/ratio(path.bounds,k)))+.5)*unit);
+        let l,m,dist=Infinity;
+        lines.forEach((line,u)=>line.forEach(([x,y],v)=>{
+            const d=(x-at[0])**2+(y-at[1])**2+random()*28;
+            if (d<dist) {dist=d;l=u;m=v;}
+        }));
+        const trial=lines.slice();
+        if (step%6===0) return patchAt(trial,...at,random) ? trial : null;
+        const line=trial[l]=lines[l].slice();
+        const factor=unit*(.05+random()*.8);
+        const angle=.5*Math.atan2(target.points[i+3],target.points[i+2]);
+        const turn=(random()-.5)*1.4;
+        const delta=[0,1].map(k=>factor*(target.points[i+k]-points[j+k])+
+            turn*(k ? Math.cos(angle) : -Math.sin(angle)));
+        line[m]=line[m].map((v,k)=>round(v+delta[k]));
+        if (line[m].some(v=>v<=0 || v>=100) ||
+            !line.some(p=>Math.hypot(p[0]-line[0][0],p[1]-line[0][1])>=.25)) return null;
+        return trial;
+    }
+    // Predict how edits on different strokes compensate in the 4x4 grid.
+    function pairMove(state,trial,next) {
+        if (!next.grid || trial.length!==state.lines.length) return null;
+        const i=trial.findIndex((line,k)=>line!==state.lines[k]);
+        if (i<0) return null;
+        const delta=next.grid.map((v,k)=>v-state.grid[k]);
+        if (!delta.some(v=>Math.abs(v)>1e-7)) return null;
+        state.pool ??= [];
+        let winner,low=Infinity;
+        for (const edit of state.pool) {
+            if (i===edit.i) continue;
+            let cost=0;
+            for (let k=0;k<48;k+=3) {
+                const x=next.grid[k]+edit.delta[k]-target.grid[k];
+                const y=next.grid[k+1]+edit.delta[k+1]-target.grid[k+1];
+                cost+=.31*Math.sqrt(x*x+y*y)+.28*Math.abs(next.grid[k+2]+edit.delta[k+2]-target.grid[k+2]);
+            }
+            if (cost<low) {low=cost;winner=edit;}
+        }
+        state.pool.push({i,line:trial[i],delta});
+        if (state.pool.length>64) state.pool.shift();
+        if (!winner || 1-low<state.value-.00025) return null;
+        const pair=trial.slice();
+        pair[winner.i]=winner.line;
+        return pair;
+    }
     for (let step=0;step<rounds;step++) {
         let trial=null;
         if (cells) {
-            trial=cellMove(best,step);
+            trial=cause==="agreement" && step%4!==3 ? mismatchMove(best,step) : cellMove(best,step);
             if (!trial) continue;
         }
         else if (residual) {
@@ -754,8 +824,12 @@
             for (let k=Math.max(0,j-radius);k<=Math.min(j+radius,line.length-1);k++)
                 line[k]=line[k].map((v,axis)=>round(v+move[axis]*(k===j?1:.3)));
         }
-        const next=evaluate(trial,best.value);
-        if (next.value>best.value || (plateau && step%3===0 && next.value===best.value)) {
+        let next=evaluate(trial,best.value);
+        if (cause && next.value<best.value) {
+            const pair=pairMove(best,trial,next);
+            if (pair) next=evaluate(pair,best.value);
+        }
+        if (next.value>best.value || (plateau && step%(cause ? 23 : 3)===0 && next.value===best.value)) {
             best=next;
             if (fine && best.value>=goal) break;
         }
