@@ -33,6 +33,7 @@ def extended(args, state):
 def optimize(task):
     base, args = task
     c = base["char"]
+    goal = getattr(args, "target", GOAL)
     path = args.out / f"{c}.json"
     state = dict(input=route_id(base), before=base["score"], row=base,
                  current=base, history=[], method="keep")
@@ -43,16 +44,16 @@ def optimize(task):
     h = j.bind(j.render, c, j.models[c])
     try:
         for i in range(len(state["history"]), args.passes):
-            if state["row"]["score"] >= GOAL:
+            if state["row"]["score"] >= goal:
                 break
             # Explore sub-cent changes on ties, but publish only strict gains.
             start = state["row"] if i % 5 == 4 else state["current"]
             dual = i % 3 == 1
             paths = h.evaluate(j.SEARCH, dict(char=c, paths=start["paths"], timed=True,
-                budget=True, plateau=True, variant=17001+i, fine=True, cells=True,
+                budget=True, plateau=True, variant=getattr(args, "seed", 17001)+i, fine=True, cells=True,
                 joint=True, refine=True, redraw=True, rebuild=i%3!=2, coupled=i%2==1,
                 priority="auto" if dual else None, rounds=args.rounds,
-                goal=GOAL/100, limit=9, speed=DUEL_SPEED))
+                goal=goal/100, limit=9, speed=DUEL_SPEED))
             if paths != start["paths"]:
                 trial = check(h, c, paths)
                 if trial and trial["score"] >= state["row"]["score"]:
