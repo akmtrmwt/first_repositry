@@ -23,6 +23,12 @@ def optimize(handle, row, variant, rounds, goal=99.5):
     paths = handle.evaluate(SEARCH, dict(char=row["char"], paths=row["paths"],
         fine=True, cells=True, timed=True, budget=True, joint=True, plateau=True,
         rounds=rounds, variant=variant, goal=goal/100))
+    # An endpoint move can collapse a short stroke. Keep the original
+    # instead of aborting a batch or accepting an unplayable candidate.
+    try:
+        validate(dict(row, paths=paths, lines=len(paths)))
+    except ValueError:
+        return row
     return accept(handle, row, paths, "joint")
 
 

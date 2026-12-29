@@ -19,9 +19,17 @@ class JointTests(unittest.TestCase):
         for c in "一氏":
             self.assertIs(optimize(None, rows[c], 240, 100), rows[c])
 
+    def test_collapsed_candidate_preserves_current_path(self):
+        row = load(WINDOWS_CATALOG)["案"]
+        handle = Mock()
+        handle.evaluate.return_value = [[[40, 30], [40.1, 30.1]]]
+        with patch("joint_routes.accept") as accept:
+            self.assertIs(optimize(handle, row, 240, 200), row)
+            accept.assert_not_called()
+
     def test_proxy_only_proposes(self):
         handle = Mock()
-        row = {"char": "川", "paths": [[[20, 30], [40, 50]]], "score": 99.4}
+        row = dict(load(WINDOWS_CATALOG)["川"], score=99.4)
         handle.evaluate.return_value = [[[20, 31], [40, 50]]]
         with patch("inverse_strokes.measure", return_value={"score": 99.39}), \
              patch("inverse_strokes.validate"):
