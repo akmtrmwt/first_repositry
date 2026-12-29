@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from playwright.sync_api import sync_playwright
 
-from joint_routes import optimize
+from joint_routes import optimize, select_band
 from local_score import renderer
 from site_catalog import WINDOWS_CATALOG, load
 from site_routes import measure
@@ -14,6 +14,15 @@ from windows_routes import bind, read_refs
 
 
 class JointTests(unittest.TestCase):
+    def test_band_uses_initial_scores_and_excludes_custom_model(self):
+        rows = {c: dict(char=c, score=v) for c,v in
+                zip("上下左右氏", (98.99, 99, 99.29, 99.30, 99.02))}
+        selected = select_band(rows, 99, 99.30, 10)
+        self.assertEqual(selected, ["左", "下"])
+        self.assertEqual(select_band(rows, 99, 99.30, 1), ["左"])
+        rows["左"]["score"] = 99.43
+        self.assertEqual(selected, ["左", "下"])
+
     def test_skip_goal_and_custom_model(self):
         rows = load(WINDOWS_CATALOG)
         for c in "一氏":

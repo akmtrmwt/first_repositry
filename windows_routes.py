@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 from diagnose_asai import font_file
 from local_score import renderer
 from refine_low import target97, target98
-from site_catalog import CHARS, HASH, ROOT, WINDOWS_CATALOG, load, route_id, validate
+from site_catalog import CHARS, HASH, ROOT, WINDOWS_CATALOG, load, validate
 from site_routes import measure
 
 
@@ -79,8 +79,8 @@ def export_refs(handle, version, path):
 
 
 def uses_custom_model(row):
-    # The font ZIP cannot reproduce the site-specific model used for this route.
-    return row["char"] == "氏" and route_id(row) == "5ec4a668068b4804959e"
+    # A new route still needs the same site-specific reference, absent from font ZIPs.
+    return row["char"] == "氏"
 
 
 def evaluate(handle, row, ref, optimize=False, *, target=97):

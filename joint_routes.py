@@ -51,6 +51,13 @@ def work(task):
         handle.dispose()
 
 
+def select_band(rows, low, high, limit):
+    """Choose the initial cohort once, even if scores later cross the upper bound."""
+    eligible = (c for c, row in rows.items()
+                if low <= row["score"] < high and not uses_custom_model(row))
+    return sorted(eligible, key=lambda c: -rows[c]["score"])[:limit]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refs", type=Path, required=True)
@@ -64,7 +71,12 @@ def main():
     parser.add_argument("--limit", type=int, default=1068)
     parser.add_argument("--start", type=int, default=200)
     parser.add_argument("--refine", action="store_true", help="再描画した候補に残りの修正を再適用する")
+    parser.add_argument("--band", type=float, nargs=2, metavar=("LOW", "HIGH"),
+                        help="初期得点がLOW以上HIGH未満の文字を対象にする")
     args = parser.parse_args()
+    low, high = args.band or (0, args.goal)
+    if not 0 <= low < high <= args.goal:
+        parser.error("範囲は 0 <= LOW < HIGH <= 目標点 で指定してください")
     if not 0 < args.goal <= 99.95 or min(args.workers,args.rounds,args.passes,args.limit) < 1 or args.start < 7:
         parser.error("invalid budget, goal or variant")
     rows = load(args.catalog)
@@ -75,6 +87,8 @@ def main():
                     catalog=hashlib.sha256(args.catalog.read_bytes()).hexdigest(),
                     refs=hashlib.sha256(args.refs.read_bytes()).hexdigest(),
                     search=hashlib.sha256(SEARCH.encode()).hexdigest())
+    if args.band:
+        settings["band"] = args.band
     stamp = args.out / "settings.json"
     if stamp.exists() and json.loads(stamp.read_text()) != settings:
         parser.error("inputs changed, specify a new --out directory")
@@ -82,8 +96,7 @@ def main():
     if output.resolve() == args.catalog.resolve():
         parser.error("choose a separate output directory")
     stamp.write_text(json.dumps(settings))
-    order = sorted((c for c,r in rows.items() if r["score"] < args.goal and not uses_custom_model(r)),
-                   key=lambda c: -rows[c]["score"])[:args.limit]
+    order = select_band(rows, low, high, args.limit)
     start = time.monotonic()
     with multiprocessing.Pool(args.workers, initializer=init, initargs=(font,args.refs)) as pool:
         for variant in range(args.start, args.start+args.passes):
