@@ -1155,7 +1155,7 @@
             return Math.max(total,loss)+.04*Math.min(total,loss);
         }
         const scratch=new Float64Array(48);
-        for (let run=0;run<16;run++) {
+        for (let run=0;run<(graph?.kind==="mixed" ? 48 : 16);run++) {
             const grid=base.slice(), chosen=new Map();
             let loss=state.disagreement, current=cost(grid,loss), low=current, edits=[];
             const steps=pool.length*16;
@@ -1241,6 +1241,24 @@
     // Match reference edges to rendered centerline pixels in the same
     // aspect-corrected space as agreementLoss. Keep knot ownership fixed
     // for one sweep, then re-estimate it on the next full replay.
+    if (graph?.kind==="smooth") {
+        // Shorten small zigzags while preserving endpoints and sharp corners.
+        for (const gain of [.7,.32,.12,.04]) {
+            for (let l=0;l<paths.length;l++) for (let m=1;m<paths[l].length-1;m++) {
+                const line=best.lines[l], a=line[m-1], b=line[m], c=line[m+1];
+                const u=Math.hypot(b[0]-a[0],b[1]-a[1]),v=Math.hypot(c[0]-b[0],c[1]-b[1]);
+                if (!u || !v || (b[0]-a[0])*(c[0]-b[0])+(b[1]-a[1])*(c[1]-b[1])<0) continue;
+                const p=b.map((x,k)=>round(x+gain*((v*a[k]+u*c[k])/(u+v)-x)));
+                const trial=best.lines.slice();
+                trial[l]=line.slice();
+                trial[l][m]=p;
+                if (!validEdit(trial[l])) continue;
+                const next=evaluate(trial,best.value);
+                if (next.value>=best.value) best=next;
+            }
+        }
+        return best.lines;
+    }
     if (graph) {
         const owners=new Map();
         graph.groups.forEach((g,k)=>g.forEach((p,i)=>owners.set(p,{k,i})));
@@ -1273,6 +1291,31 @@
         }));
         const active=groups.filter(g=>g.length);
         if (!active.length) return paths;
+        // Each deformation uses its own scalar in the local tangent frame.
+        // A window on a curved edge follows the bend instead of rotating its chord.
+        function shape(step) {
+            const g=active[step%active.length], epoch=Math.floor(step/active.length);
+            const pivot=g[Math.floor(random()*g.length)], edge=graph.groups[pivot.k];
+            const center=epoch<5 ? (edge.length-1)/2 : pivot.i;
+            const radius=epoch<5 ? edge.length/2 : 3+random()*edge.length*.6;
+            const mode=epoch%5, amount=(random()<.5?-1:1)*(.03+random()**2*.75);
+            const trial=best.lines.slice();
+            for (const {l,m,i} of g) {
+                if (joint && l!==pivot.l) continue;
+                const t=(i-center)/radius;
+                if (Math.abs(t)>1) continue;
+                const a=edge[Math.max(0,i-4)], b=edge[Math.min(edge.length-1,i+4)];
+                const dx=(b%128)-(a%128), dy=(b>>7)-(a>>7), len=Math.hypot(dx,dy);
+                if (!len) continue;
+                const normal=[1,0,t,1-t*t,0][mode], tangent=[0,1,0,0,t][mode];
+                const s=amount*(epoch<5?1:Math.min(1,3*(1-Math.abs(t))))/len;
+                const [x,y]=best.lines[l][m];
+                if (trial[l]===best.lines[l]) trial[l]=trial[l].slice();
+                trial[l][m]=[round(x+s*(dx*tangent-dy*normal)),round(y+s*(dy*tangent+dx*normal))];
+            }
+            return trial;
+        }
+        if (graph.kind==="shape" && joint) return combine(best,shape).lines;
         function propose(step) {
             const g=active[step%active.length], epoch=Math.floor(step/active.length);
             const edge=graph.kind==="edge";
@@ -1292,9 +1335,14 @@
             }
             return trial;
         }
+        if (graph.kind==="mixed") {
+            // Let shape and residual edits compensate each other across edges.
+            return combine(best,step=>step%3===0 ? shape(Math.floor(step/3)) :
+                step%3===1 ? propose(step) : step%2 ? microMove(best,step) : cellMove(best,step)).lines;
+        }
         if (joint) return combine(best,propose).lines;
         for (let step=0;step<rounds && best.value<goal;step++) {
-            const trial=propose(step);
+            const trial=graph.kind==="shape" ? shape(step) : propose(step);
             if (!trial.every(validEdit)) continue;
             const next=evaluate(trial,best.value);
             if (next.value>best.value) best=next;
