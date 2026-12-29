@@ -85,7 +85,9 @@
             mask[i]=1;
             active.push(i);
         }
-        const parts = inverse ? [] : groups(mask);
+        const deferred = cells && image!==ref;
+        const original = deferred ? mask.slice() : null;
+        const parts = inverse || deferred ? [] : groups(mask);
         const persistent=!inverse && timed && image!==ref && parts.length>target.parts.length
             ? Math.max(0,groups(mask,3).length-target.parts.length) : 0;
         let before;
@@ -94,8 +96,8 @@
             for (const rule of rules) {
                 let keep=0;
                 for (const p of active) {
-                    let code=0;
-                    for (let i=0;i<8;i++) code |= mask[p+offsets[i]]<<i;
+                    const code=mask[p-128] | mask[p-127]<<1 | mask[p+1]<<2 | mask[p+129]<<3 |
+                        mask[p+128]<<4 | mask[p+127]<<5 | mask[p-1]<<6 | mask[p-129]<<7;
                     if (rule[code]) removed.push(p);
                     else active[keep++]=p;
                 }
@@ -128,7 +130,7 @@
                 }
         }
         for (const b of bars) b.width=b.right-b.left;
-        return {parts,length,points,active,grid:grid.map(v=>v/length),persistent,
+        return {original,parts,length,points,active,grid:grid.map(v=>v/length),persistent,
             counts:timed && crossings(image.pixels),
             bars:bars.filter(b=>b.width>=30 && b.n>.45*b.width).sort((a,b)=>a.h-b.h || a.width-b.width)};
     }
@@ -137,23 +139,46 @@
     function agreementLoss(a,b) {
         const da=new Float64Array(a.length/5).fill(400);
         const db=new Float64Array(b.length/5).fill(400);
-        // Both point lists are in raster order. Pairs outside this vertical
-        // window cannot lower the capped squared distance of 400.
-        let first=0;
-        for (let i=0;i<a.length;i+=5) {
-            let best=400;
-            while (first<b.length && a[i+1]-b[first+1]>=20) first+=5;
-            for (let j=first;j<b.length && b[j+1]-a[i+1]<20;j+=5) {
-                const dx=a[i]-b[j], dy=a[i+1]-b[j+1];
-                const xy=dx*dx+dy*dy;
-                if (xy>=400) continue;
-                const du=a[i+2]-b[j+2], dv=a[i+3]-b[j+3];
-                const d=xy+25*(du*du+dv*dv);
-                if (d<best) best=d;
-                if (d<db[j/5]) db[j/5]=d;
-            }
-            da[i/5]=best;
+        // Inspect nearby buckets first. A pair farther than both current
+        // nearest distances cannot change either side of the comparison.
+        const buckets=new Map();
+        const key=(x,y)=>Math.floor(x/5)+256*Math.floor(y/5);
+        for (let j=0;j<b.length;j+=5) {
+            const k=key(b[j],b[j+1]);
+            if (!buckets.has(k)) buckets.set(k,[]);
+            buckets.get(k).push(j);
         }
+        for (let i=0;i<a.length;i+=5) {
+            const k=key(a[i],a[i+1]);
+            for (let y=-1;y<=1;y++) for (let x=-1;x<=1;x++) {
+                const group=buckets.get(k+256*y+x);
+                if (!group) continue;
+                for (const j of group) {
+                    const dx=a[i]-b[j],dy=a[i+1]-b[j+1];
+                    const du=a[i+2]-b[j+2],dv=a[i+3]-b[j+3];
+                    const d=dx*dx+dy*dy+25*(du*du+dv*dv);
+                    if (d<da[i/5]) da[i/5]=d;
+                    if (d<db[j/5]) db[j/5]=d;
+                }
+            }
+        }
+        // Every point within 5 pixels was covered. Only outliers need
+        // the wider search, capped at the original 20-pixel distance.
+        function finish(p,q,dist) {
+            for (let i=0;i<p.length;i+=5) {
+                if (dist[i/5]<=25) continue;
+                for (let j=0;j<q.length;j+=5) {
+                    const dx=p[i]-q[j],dy=p[i+1]-q[j+1];
+                    const xy=dx*dx+dy*dy;
+                    if (xy>=dist[i/5]) continue;
+                    const du=p[i+2]-q[j+2],dv=p[i+3]-q[j+3];
+                    const d=xy+25*(du*du+dv*dv);
+                    if (d<dist[i/5]) dist[i/5]=d;
+                }
+            }
+        }
+        finish(a,b,da);
+        finish(b,a,db);
         function stats(points,dist) {
             let total=0,quality=0,gap=0;
             for (let i=0;i<dist.length;i++) {
@@ -420,12 +445,12 @@
         const deferInk=cells && timed && !quick && floor>0;
         const rendered=render({char,strokes,layers,pathOnly:true,withBounds:timed && !quick && !deferInk});
         const {path,wobble}=rendered;
-        const {parts,length,grid,bars,counts,persistent,points,active}=features(path);
+        let {parts,length,grid,bars,counts,persistent,points,active,original}=features(path);
         let loss=.8*Math.max(0,Math.abs(Math.log(length/target.length))-.11);
         for (let i=0;i<48;i+=3)
             loss+=.28*Math.abs(grid[i+2]-target.grid[i+2])+
                 .31*Math.hypot(grid[i]-target.grid[i],grid[i+1]-target.grid[i+1]);
-        const extra=Math.max(0,parts.length-target.parts.length);
+        let extra=Math.max(0,parts.length-target.parts.length);
         if (timed) {
             let change=0, total=0;
             for (let i=0;i<16;i++) {
@@ -441,6 +466,12 @@
                 if (1-loss<=floor) return {value:0};
                 const disagreement=agreementLoss(target.points,points);
                 loss=Math.max(loss,disagreement)+(quick ? .004 : .035)*Math.min(loss,disagreement);
+            }
+            if (original) {
+                if (1-loss<=floor) return {value:0};
+                parts=groups(original);
+                extra=Math.max(0,parts.length-target.parts.length);
+                if (extra) persistent=Math.max(0,groups(original,3).length-target.parts.length);
             }
             const split=extra && Math.min(.14,.035*(extra+persistent),.6*Math.max(0,.45-loss));
             // During a local search approximate ink extents by the fixed-width path.

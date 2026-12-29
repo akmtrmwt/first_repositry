@@ -45,7 +45,8 @@
         }
     }
     function raster(fixed) {
-        const ctx = surface(256);
+        const ctx = layers ? (layers.buffer ??= surface(256)) : surface(256);
+        if (layers) ctx.clearRect(0,0,256,256);
         if (layers) {
             // Candidate ranking only. Compositing layers can round edge alpha
             // differently, so finalists always go through uncached rendering.
@@ -53,16 +54,27 @@
             for (const stroke of strokes) {
                 let layer = cache.get(stroke);
                 if (!layer) {
-                    const part = surface(256);
+                    // The quadratic curve stays inside its control polygon.
+                    // Pad by the maximum brush radius plus antialiasing.
+                    let left=256, top=256, right=0, bottom=0;
+                    for (const p of stroke) {
+                        const r=Math.max(2,128*(fixed || p.width))+2;
+                        left=Math.min(left,Math.floor(256*p.x-r));
+                        top=Math.min(top,Math.floor(256*p.y-r));
+                        right=Math.max(right,Math.ceil(256*p.x+r));
+                        bottom=Math.max(bottom,Math.ceil(256*p.y+r));
+                    }
+                    const part = surface(Math.max(1,right-left,bottom-top));
+                    part.translate(-left,-top);
                     const t = turns, r = reversal;
                     drawStrokes(part, fixed, [stroke]);
-                    layer = {canvas:part.canvas, turns:turns-t, reversal:reversal-r};
+                    layer = {canvas:part.canvas, left,top, turns:turns-t, reversal:reversal-r};
                     cache.set(stroke, layer);
                 } else {
                     turns += layer.turns;
                     reversal += layer.reversal;
                 }
-                ctx.drawImage(layer.canvas,0,0);
+                ctx.drawImage(layer.canvas,layer.left,layer.top);
             }
         } else {
             drawStrokes(ctx, fixed, strokes);
