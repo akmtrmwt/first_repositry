@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, diverse=false, graph=null, joinGaps=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, diverse=false, graph=null, joinGaps=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -506,6 +506,7 @@
     function evaluate(lines, floor=0, anchor=null) {
         if (budget && lines!==paths && !fits(lines)) return {value:0};
         const strokes=lines.map(sampled);
+        if (reuseCanvas && layers && lines===paths) layers.base=new Set(strokes);
         const deferInk=cells && timed && !quick && !fixedPaper && floor>0;
         const rendered=render({char,strokes,layers,pathOnly:true,withBounds:timed && !quick && !deferInk && !fixedPaper});
         const {path,wobble}=rendered;

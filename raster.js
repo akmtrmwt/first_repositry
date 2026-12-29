@@ -45,7 +45,12 @@
         }
     }
     function raster(fixed) {
-        const ctx = layers ? (layers.buffer ??= surface(256)) : surface(256);
+        // Offline inverse search reuses two work surfaces. Base strokes stay
+        // cached separately, and edited strokes are composited immediately.
+        const work = layers?.base && typeof OffscreenCanvas !== "undefined"
+            ? n => new OffscreenCanvas(n,n).getContext("2d",{willReadFrequently:true})
+            : surface;
+        const ctx = layers ? (layers.buffer ??= work(256)) : surface(256);
         if (layers) ctx.clearRect(0,0,256,256);
         if (layers) {
             // Candidate ranking only. Compositing layers can round edge alpha
@@ -64,11 +69,21 @@
                         right=Math.max(right,Math.ceil(256*p.x+r));
                         bottom=Math.max(bottom,Math.ceil(256*p.y+r));
                     }
-                    const part = surface(Math.max(1,right-left,bottom-top));
+                    const size = Math.max(1,right-left,bottom-top);
+                    const temp = layers.base && !layers.base.has(stroke) && size<=256;
+                    const part = temp ? (layers.temp ??= work(256)) : work(size);
+                    if (temp) {
+                        part.resetTransform();
+                        part.clearRect(0,0,size,size);
+                    }
                     part.translate(-left,-top);
                     const t = turns, r = reversal;
                     drawStrokes(part, fixed, [stroke]);
                     layer = {canvas:part.canvas, left,top, turns:turns-t, reversal:reversal-r};
+                    if (temp) {
+                        ctx.drawImage(part.canvas,0,0,size,size,left,top,size,size);
+                        continue;
+                    }
                     cache.set(stroke, layer);
                 } else {
                     turns += layer.turns;
@@ -79,7 +94,7 @@
         } else {
             drawStrokes(ctx, fixed, strokes);
         }
-        return normalize(ctx,104);
+        return normalize(ctx,104,128,layers?.base ? (layers.out ??= work(128)) : null);
     }
     const loss = () => Math.min(.32,2*Math.max(0,reversal/Math.max(12,turns)-.007));
     if (inkOnly) return raster(null);

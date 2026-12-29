@@ -19,7 +19,7 @@ def init(font, refs):
             ref.pixels = Array.from(atob(ref.pixels), c=>c.charCodeAt(0));
             const fixed = data=>data.pathOnly || data.inkOnly ? render(data) :
                 {ref,duel_rules:5,char};
-            const params={char,speed,timed:true,cells:true,plateau:true,limit:9};
+            const params={char,speed,timed:true,reuseCanvas:true,cells:true,plateau:true,limit:9};
             const inspect=paths=>search(fixed,{...params,paths,variant:seed,inspect:true});
             const ranks=options.map(inspect);
             const index=ranks.indexOf(Math.max(...ranks));

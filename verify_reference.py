@@ -27,7 +27,7 @@ RENDER = """
         ctx.fillText(char, 128, 135.68);
         return normalize(ctx, side, n);
     }
-    function normalize(ctx, side, n=128) {
+    function normalize(ctx, side, n=128, reuse=null) {
         let left = 256, top = 256, right = 0, bottom = 0;
         const rgba = ctx.getImageData(0,0,256,256).data;
         for (let i=0; i<65536; i++) {
@@ -41,7 +41,8 @@ RENDER = """
         const w = right-left+1, h = bottom-top+1;
         if (w <= 0 || h <= 0) throw Error('空の字形です');
         const scale = side / Math.max(w, h);
-        const out = surface(n);
+        const out = reuse || surface(n);
+        if (reuse) out.clearRect(0,0,n,n);
         out.drawImage(ctx.canvas, left, top, w, h, (n-w*scale)/2, (n-h*scale)/2,
                       w*scale, h*scale);
         return {pixels:alpha(out), bounds:[w,h], origin:[left,top]};
