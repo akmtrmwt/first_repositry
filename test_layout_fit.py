@@ -21,7 +21,7 @@ class LayoutTest(unittest.TestCase):
                 path = Path(folder)/f"{char}.json"
                 path.write_text(json.dumps(dict(input=route_id(row), before=row["score"],
                                                 row=row, stages=[])), encoding="utf8")
-                task = path, 716000, 500, 99.95, 0
+                task = path, 716000, 500, 99.95, 0, char == "候"
                 _, before, after = fit.improve(task)
                 self.assertGreaterEqual(after, before)
                 saved = path.read_bytes()

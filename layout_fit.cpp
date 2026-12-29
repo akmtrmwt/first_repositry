@@ -177,10 +177,11 @@ struct Skeleton {
 };
 double sx, sy;
 
-// Cache nearby reference directions per normalized pixel. The reverse
-// distance is calibrated from the full initial skeleton in Python.
+// Cache nearby reference directions. Score both nearest-neighbor directions
+// using the same spatial and orientation weights as the full scorer.
 struct Neighbor {
     double spatial, u, v;
+    int index;
 };
 struct Agreement {
     double *points;
@@ -189,7 +190,25 @@ struct Agreement {
     vector<vector<Neighbor>> near;
     Agreement(double *source)
         : points(source + 2), count(int(source[0])), previous(source[1]), near(16384) {}
-    double distance(int p, double x, double y, double u, double v) {
+    vector<double> reverse;
+    double similarity = 0, gaps = 0;
+    void begin() {
+        reverse.assign(count, 100);
+        similarity = gaps = 0;
+    }
+    double loss(double mass) const {
+        double total = 0, other = 0, gap = 0;
+        for (int i = 0; i < count; i++) {
+            const double w = points[i * 5 + 4];
+            total += w;
+            other += w / (1 + reverse[i] / 94);
+            gap += w * max(0., (reverse[i] - 72) / 90);
+        }
+        double qa = other / total, qb = similarity / mass, ga = gap / total, gb = gaps / mass;
+        return .31 * (1 - .65 * min(qa, qb) - .35 * max(qa, qb)) +
+               .85 * (fabs(ga - gb) + .22 * min(ga, gb));
+    }
+    void pair(int p, double x, double y, double u, double v, double w) {
         auto &local = near[p];
         if (local.empty()) {
             for (int i = 0; i < count; i++) {
@@ -197,17 +216,18 @@ struct Agreement {
                 double dx = x - q[0], dy = y - q[1];
                 double d = dx * dx + dy * dy;
                 if (d < 100)
-                    local.push_back({d, q[2], q[3]});
+                    local.push_back({d, q[2], q[3], i});
             }
-            if (local.empty())
-                local.push_back({100, 0, 0});
         }
         double best = 100;
         for (const auto &q : local) {
             double du = q.u - u, dv = q.v - v;
-            best = min(best, q.spatial + 25 * (du * du + dv * dv));
+            const double d = q.spatial + 25 * (du * du + dv * dv);
+            best = min(best, d);
+            reverse[q.index] = min(reverse[q.index], d);
         }
-        return .31 * best / (94 + best);
+        similarity += w / (1 + best / 94);
+        gaps += w * max(0., (best - 72) / 90);
     }
 };
 
@@ -229,8 +249,7 @@ struct Grid {
                w = sign * (1 + .28 * vv * vv) * min(1., 140 / sum);
         mass += w;
         if (agreement)
-            mismatch +=
-                w * agreement->distance(p, ((p & 127) - 64) * sx, ((p >> 7) - 64) * sy, u, vv);
+            agreement->pair(p, ((p & 127) - 64) * sx, ((p >> 7) - 64) * sy, u, vv, w);
         double x = ((p & 127) - 64) * sx / 26 + 1.5, y = ((p >> 7) - 64) * sy / 26 + 1.5;
         for (int j = max(0, int(floor(y))); j < 4 && j < y + 1; j++)
             for (int i = max(0, int(floor(x))); i < 4 && i < x + 1; i++) {
@@ -250,9 +269,10 @@ struct Grid {
         return s;
     }
 };
-extern "C" double fit_joint(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
-                            Byte *stamps, double *args, double *target, int seed, int steps,
-                            double goal, double *out) {
+extern "C" double fit_candidates(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
+                                 Byte *stamps, double *args, double *target, int seed, int steps,
+                                 double goal, double *out, int variants) {
+    const bool paired = variants > 1;
     for (int i = 0; i < 256; i++) {
         int degree = __builtin_popcount(i), trans = __builtin_popcount(i & ~((i >> 1) | (i << 7)));
         bool ok = degree >= 2 && degree <= 6 && trans == 1;
@@ -296,18 +316,23 @@ extern "C" double fit_joint(int n, int *lengths, Point *paths, Byte *pixels, Byt
     Skeleton sk;
     sk.build(mask);
     Agreement agreement(args + 8 + 16384);
-    auto layout = [&]() {
+    auto layout = [&](const Img &image) {
         Grid g;
-        if (agreement.previous > .0041)
+        if (agreement.previous > .0039) {
+            agreement.begin();
             g.agreement = &agreement;
+        }
         for (int p = 0; p < 16384; p++)
-            if (sk.masks.back()[p])
-                g.add(sk.masks.back(), p, 1);
+            if (image[p])
+                g.add(image, p, 1);
+        if (g.agreement)
+            g.mismatch = agreement.loss(g.mass);
+        g.agreement = nullptr;
         return g;
     };
-    auto grid = layout();
+    auto grid = layout(sk.masks.back());
     out[0] = grid.loss(target);
-    double baseline = grid.mismatch / grid.mass;
+
     double scale = max(args[4], args[5]) / 104;
     int idx[16384];
     double fx[128], fy[128];
@@ -339,17 +364,25 @@ extern "C" double fit_joint(int n, int *lengths, Point *paths, Byte *pixels, Byt
     double overlap = args[6], weight = args[7];
     auto cost = [&](const Grid &g, double match) {
         double loss = g.loss(target);
-        if (g.agreement) {
-            const double agreementLoss =
-                agreement.previous + .72 * (g.mismatch / g.mass - baseline);
-            loss = max(loss, agreementLoss) + .05 * min(loss, agreementLoss);
-        }
+        loss = max(loss, g.mismatch) + .04 * min(loss, g.mismatch);
         return loss + weight * max(0., .1 - loss) * min(.65, 5 * max(0., .9203 - match));
     };
     auto wobble = [](double rev, int count) { return 2 * max(0., rev / max(12, count) - .007); };
+    struct Response {
+        int stroke, n;
+        Line line;
+        Grid g;
+        double gain, smooth, quality;
+        Box region;
+    };
+    vector<Response> pool;
     vector<int> bends;
+    auto winner = routes;
+    double minimum = cost(grid, overlap) + wobble(reversal, turns);
     for (int step = 0; step < steps && cost(grid, overlap) + wobble(reversal, turns) > goal;
          step++) {
+        double t = max(0., 1. - 1.35 * step / steps);
+        double allowance = paired ? .00092 : -.000063 * t * t * log(1 - randf());
         int i = owners[rng() % pos];
         if (wobble(reversal, turns) > 0 && step % 2 == 0) {
             if (bends.empty())
@@ -364,7 +397,21 @@ extern "C" double fit_joint(int n, int *lengths, Point *paths, Byte *pixels, Byt
         double a = 6.2831853 * randf(), r = .08 + randf() * randf() * .88;
         Point offset{cos(a) * r, sin(a) * r};
         trial[j] = trial[j] + offset;
-        if (trial[j].x < 2 || trial[j].y < 2 || trial[j].x > 98 || trial[j].y > 98)
+        if (paired && step % 4 == 3) {
+            // Probe a small rotation or parallel shift across a span.
+            const int radius = 1 + rng() % 4;
+            for (int k = max(0, j - radius); k <= min(j + radius, lengths[i] - 1); k++) {
+                double w =
+                    (step % 8 == 3) ? 1. - fabs(k - j) / (1 + radius) : double(k - j) / radius;
+                trial[k] = routes[i][k] + offset * w;
+            }
+        } else if (step % 5 == 0) {
+            for (int k = max(0, j - 1); k <= min(j + 1, lengths[i] - 1); k++)
+                if (k != j)
+                    trial[k] = trial[k] + offset * .6;
+        }
+        if (any_of(trial.begin(), trial.end(),
+                   [](Point q) { return q.x < 2 || q.y < 2 || q.x > 98 || q.y > 98; }))
             continue;
         if (lengths[i] == 2 && (trial[1] - trial[0]).norm() < .26)
             continue;
@@ -466,7 +513,35 @@ extern "C" double fit_joint(int n, int *lengths, Point *paths, Byte *pixels, Byt
                 if (next[p])
                     g.add(next, p, 1);
             }
-        if (cost(g, overlap + gain) - smoother + area * .000000018 + 1e-6 < cost(grid, overlap)) {
+        if (affected.r >= 0 && agreement.previous > .0039) {
+            // If layout alone is too low, agreement cannot save the move.
+            g.mismatch = 0;
+            if (cost(g, overlap + gain) - smoother > cost(grid, overlap) + .00002 + allowance) {
+                paper = backup;
+                continue;
+            }
+            g = layout(next);
+        }
+        if (paired) {
+            double quality = cost(g, overlap + gain) - smoother;
+            if (quality < minimum + .00092) {
+                bool dup = false;
+                for (auto &x : pool)
+                    if (x.stroke == i && fabs(x.quality - quality) < 1e-7) {
+                        dup = true;
+                        break;
+                    }
+                if (!dup)
+                    pool.push_back(
+                        {i, alt.points - old.points, trial, g, gain, smoother, quality, affected});
+            }
+            paper = backup;
+
+            continue;
+        }
+        if (cost(g, overlap + gain) - smoother + area * .000000018 + 1e-6 <
+                cost(grid, overlap) + allowance &&
+            cost(g, overlap + gain) + wobble(newReversal, newTurns) < minimum + .00035) {
             bends.clear();
             turns = newTurns;
             reversal = newReversal;
@@ -478,14 +553,114 @@ extern "C" double fit_joint(int n, int *lengths, Point *paths, Byte *pixels, Byt
             mask = m;
             if (change.r >= 0) {
                 sk.build(mask);
-                grid = layout();
+                grid = layout(sk.masks.back());
+            }
+            double nextScore = cost(grid, overlap) + wobble(reversal, turns);
+            if (nextScore < minimum) {
+                minimum = nextScore;
+                winner = routes;
             }
             count++;
         } else
             paper = backup;
     }
+    // Pair separated edits using their measured changes in the 48 grid
+    // values. Remove used edits before proposing the next combination.
+    if (paired) {
+        sort(pool.begin(), pool.end(),
+             [](const auto &a, const auto &b) { return a.quality < b.quality; });
+        if (pool.size() > 720)
+            pool.resize(720);
+        auto plus = [&](Grid &g, const Response &a) {
+            for (int k = 0; k < 48; k++)
+                g.v[k] += a.g.v[k] - grid.v[k];
+            g.mass += a.g.mass - grid.mass;
+            g.mismatch += a.g.mismatch - grid.mismatch;
+        };
+        auto disjoint = [](const Response &a, const Response &b) {
+            auto r = a.region, s = b.region;
+            return a.stroke != b.stroke &&
+                   (r.x > s.r - 4 || r.r < s.x + 4 || r.y > s.b - 4 || r.b < s.y + 4);
+        };
+        for (int attempt = 0; attempt < variants; attempt++) {
+            Grid current = grid;
+            vector<int> chosen;
+            double match = overlap, smooth = 0;
+            double best = cost(current, match) + wobble(reversal, turns);
+            int samples = total;
+            for (int iter = 0; iter < 9; iter++) {
+                int a = -1, b = -1;
+                auto legal = [&](int u) {
+                    for (int p : chosen)
+                        if (!disjoint(pool[p], pool[u]))
+                            return false;
+                    return true;
+                };
+                for (int i = 0; i < int(pool.size()); i++) {
+                    auto &p = pool[i];
+                    if (!legal(i))
+                        continue;
+                    Grid g = current;
+                    plus(g, p);
+                    double val = cost(g, match + p.gain) +
+                                 max(0., wobble(reversal, turns) - smooth - p.smooth);
+                    if (val < best && samples + p.n <= 500) {
+                        best = val;
+                        a = i;
+                        b = -1;
+                    }
+                    if (iter > 2 || i >= 200)
+                        continue;
+                    for (int j = i + 1; j < int(pool.size()); j++) {
+                        auto &q = pool[j];
+                        if (samples + p.n + q.n > 500 || !disjoint(p, q) || !legal(j))
+                            continue;
+                        Grid pair = g;
+                        plus(pair, q);
+                        double v = cost(pair, match + p.gain + q.gain) +
+                                   max(0., wobble(reversal, turns) - smooth - p.smooth - q.smooth);
+                        if (v < best) {
+                            best = v;
+                            a = i;
+                            b = j;
+                        }
+                    }
+                }
+                if (a < 0)
+                    break;
+                for (int i : {a, b})
+                    if (i >= 0) {
+                        auto &p = pool[i];
+                        chosen.push_back(i);
+                        plus(current, p);
+                        match += p.gain;
+                        smooth += p.smooth;
+                        samples += p.n;
+                    }
+                if (best <= goal)
+                    break;
+            }
+            winner = routes;
+            for (int i : chosen)
+                winner[pool[i].stroke] = pool[i].line;
+            int cur = 0;
+            for (auto &line : winner)
+                for (auto p : line)
+                    paths[pos * attempt + cur++] = p;
+            if (attempt == 0) {
+                out[1] = pool.size();
+                out[2] = best;
+                out[3] = chosen.size();
+            }
+            sort(chosen.rbegin(), chosen.rend());
+            for (int i : chosen)
+                pool.erase(pool.begin() + i);
+        }
+
+        return minimum;
+    }
     pos = 0;
-    for (auto &line : routes)
+    for (auto &line : winner)
         for (auto &p : line)
             paths[pos++] = p;
     out[1] = count;

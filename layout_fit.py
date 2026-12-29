@@ -20,10 +20,10 @@ def init(library, custom):
     global fit, stamps
     j.init(Path("runs/model.woff2"), Path("runs/windows/refs.zip"))
     j.models["氏"] = json.loads(custom.read_text(encoding="utf8"))
-    fit = ct.CDLL(str(library.resolve())).fit_joint
+    fit = ct.CDLL(str(library.resolve())).fit_candidates
     fit.restype = ct.c_double
     fit.argtypes = ([ct.c_int] + [ct.c_void_p]*7 +
-                    [ct.c_int, ct.c_int, ct.c_double, ct.c_void_p])
+                    [ct.c_int, ct.c_int, ct.c_double, ct.c_void_p, ct.c_int])
     # A 32 x 32 atlas of the Chromium brush at fractional pixel positions.
     dots = j.render.evaluate("""() => {
         const c=new OffscreenCanvas(320,320).getContext('2d');
@@ -62,7 +62,7 @@ def area_gradient(ref, image):
     return mix**.94, gradient*(.94*max(mix, .01)**(-.06)/255)
 
 
-def propose(handle, row, seed, steps, goal):
+def propose(handle, row, seed, steps, goal, paired):
     validate(row)
     char = row["char"]
     data = samples(row["paths"], DUEL_SPEED, char=char)
@@ -100,28 +100,31 @@ def propose(handle, row, seed, steps, goal):
     disagreement = (.31*(1-.65*min(qa, qb)-.35*max(qa, qb)) +
                     .85*(abs(ga-gb)+.22*min(ga, gb)))
     args = np.r_[args, overlap, weight, gradient.ravel(), len(f), disagreement, f.ravel()]
-    stats = np.zeros(2)
+    variants = 4 if paired else 1
+    points = np.tile(points, (variants, 1))
+    stats = np.zeros(4)
     buffers = (lengths, points, pixels, target, stamps, args, hist)
-    fit(len(lengths), *(z.ctypes.data for z in buffers), seed, steps, goal, stats.ctypes.data)
-    return [x.tolist() for x in np.split(points, lengths.cumsum()[:-1])]
+    fit(len(lengths), *(z.ctypes.data for z in buffers), seed, steps, goal, stats.ctypes.data, variants)
+    return [[line.tolist() for line in np.split(proposal, lengths.cumsum()[:-1])]
+            for proposal in np.split(points, variants)]
 
 
 def improve(task):
-    path, seed, steps, goal, margin = task
+    path, seed, steps, goal, margin, paired = task
     state = json.loads(path.read_text(encoding="utf8"))
     row = state["row"]
     char = row["char"]
-    tag = f"layout-{seed}-{steps}-{goal}-{margin}"
+    tag = f"layout-v2-{seed}-{steps}-{goal}-{margin}-{paired}"
     if row["score"] >= goal or tag in state["stages"]:
         return char, row["score"], row["score"]
     handle = j.bind(j.render, char, j.models[char])
     try:
         loss = max(0, 1-(goal+margin)/100)
-        proposal = propose(handle, row, seed, steps, loss)
+        proposals = propose(handle, row, seed, steps, loss, paired)
         params = dict(char=char, paths=row["paths"], speed=DUEL_SPEED, variant=seed,
                       cells=True, timed=True, budget=True, pointLimit=500,
                       strokeLimit=MAX_DUEL_STROKES, reuseCanvas=True, limit=9,
-                      plateau=True, goal=goal/100+.00005, suggestions=[proposal])
+                      plateau=True, goal=goal/100+.00005, suggestions=proposals)
         paths = handle.evaluate(j.SEARCH, params)
         if paths != row["paths"]:
             candidate = check(handle, char, paths)
@@ -146,6 +149,7 @@ def main():
     parser.add_argument("--steps", type=int, default=11000)
     parser.add_argument("--goal", type=float, default=99.50)
     parser.add_argument("--margin", type=float, default=.035)
+    parser.add_argument("--paired", action="store_true", help="Combine edits on separate strokes")
     parser.add_argument("--chars", help="optional subset of the saved results")
     args = parser.parse_args()
     if (min(args.seed, args.steps, args.workers) < 1 or not 0 < args.goal <= 99.95
@@ -164,7 +168,7 @@ def main():
             raise ValueError(f"Wrong route snapshot for {c}")
         if state["row"]["score"] < args.goal:
             tasks.append((state["row"]["score"], path))
-    work = [(path, args.seed, args.steps, args.goal, args.margin)
+    work = [(path, args.seed, args.steps, args.goal, args.margin, args.paired)
             for _, path in sorted(tasks, reverse=True)]
     if not work:
         return
