@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, caps=false, diagonal=false, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, caps=false, diagonal=false, residual=false, split=false}) => {
     const ref = render({char, strokes:[[{x:.5,y:.5,width:.029}]]}).ref;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
@@ -456,6 +456,8 @@
         }
         return remaining>=0;
     }
+    // In the final stage, equal proxy scores can lead to different later edits.
+    const reject = (value, floor) => plateau ? value < floor : value <= floor;
     function evaluate(lines, floor=0) {
         if (budget && lines!==paths && !fits(lines)) return {value:0};
         const strokes=lines.map(sampled);
@@ -480,12 +482,12 @@
                 +.36*Math.max(0,aspect-.12);
             if (variant>=7) {
                 // Agreement and placement can only decrease the layout score.
-                if (1-loss<=floor) return {value:0};
+                if (reject(1-loss, floor)) return {value:0};
                 const disagreement=agreementLoss(target.points,points);
-                loss=Math.max(loss,disagreement)+(quick ? .004 : .035)*Math.min(loss,disagreement);
+                loss=Math.max(loss,disagreement)+(plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement);
             }
             if (original) {
-                if (1-loss<=floor) return {value:0};
+                if (reject(1-loss, floor)) return {value:0};
                 parts=groups(original);
                 extra=Math.max(0,parts.length-target.parts.length);
                 if (extra) persistent=Math.max(0,groups(original,3).length-target.parts.length);
@@ -494,7 +496,7 @@
             // During a local search approximate ink extents by the fixed-width path.
             // A full uncached replay still checks both masks before adoption.
             // Placement penalties cannot rescue an already rejected grid fit.
-            if (deferInk && (1-loss-split)*(1-wobble)<=floor) return {value:0};
+            if (deferInk && reject((1-loss-split)*(1-wobble), floor)) return {value:0};
             const {origin,bounds}=deferInk ? render({char,strokes,layers,inkOnly:true}) : rendered;
             const box=quick ? path.bounds : bounds;
             const offset=(quick ? path.origin : origin).map((v,k)=>(v+box[k]/2-128)/256);
@@ -753,7 +755,7 @@
                 line[k]=line[k].map((v,axis)=>round(v+move[axis]*(k===j?1:.3)));
         }
         const next=evaluate(trial,best.value);
-        if (next.value>best.value) {
+        if (next.value>best.value || (plateau && step%3===0 && next.value===best.value)) {
             best=next;
             if (fine && best.value>=goal) break;
         }

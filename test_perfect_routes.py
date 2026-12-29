@@ -44,7 +44,9 @@ class PerfectRouteTests(unittest.TestCase):
         with patch("perfect_routes.accept", return_value=row):
             self.assertIs(optimize_cells(handle, row, 99, budget=True), row)
         options = [call.args[1] for call in handle.evaluate.call_args_list]
-        self.assertEqual([o["variant"] for o in options], list(range(61, 71)))
+        self.assertEqual([o["variant"] for o in options], list(range(61, 71)) + [91])
+        self.assertTrue(options[-1]["plateau"])
+        self.assertEqual(options[-1]["rounds"], 1000)
         self.assertTrue(all(o["budget"] and o["goal"] == .99 for o in options))
 
     def test_order(self):

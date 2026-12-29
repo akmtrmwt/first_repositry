@@ -164,6 +164,11 @@ def optimize_cells(handle, row, goal=GOAL, *, budget=False):
             char=row["char"], paths=row["paths"], timed=True, fine=True,
             cells=True, budget=budget, variant=variant, rounds=500, goal=goal/100))
         row = accept(handle, row, paths, "cells")
+    if budget and row["score"] < goal:
+        paths = handle.evaluate(SEARCH, dict(
+            char=row["char"], paths=row["paths"], timed=True, fine=True,
+            cells=True, budget=True, plateau=True, variant=91, rounds=1000, goal=goal/100))
+        row = accept(handle, row, paths, "cells")
     return row
 
 
