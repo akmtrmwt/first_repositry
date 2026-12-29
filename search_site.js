@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, diverse=false, graph=null}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, diverse=false, graph=null, joinGaps=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -680,6 +680,43 @@
             if (trial.every(validEdit)) consider(evaluate(trial));
         }
         return winner.lines;
+    }
+    // Thin reference strokes can be separate even though the original ink
+    // is connected. Try small caps near the gap before moving entire edges.
+    if (joinGaps) {
+        for (let pass=0;pass<5 && best.extra;pass++) {
+            const {parts,path}=best, candidates=[];
+            for (let i=1;i<parts.length;i++) for (let j=0;j<i;j++) {
+                let pair=null, min=605;
+                for (const a of parts[i]) for (const b of parts[j]) {
+                    const dx=b%128-a%128,dy=(b>>7)-(a>>7),d=dx*dx+dy*dy;
+                    if (d>576) continue;
+                    const mid=a+Math.round(dx/2)+128*Math.round(dy/2);
+                    const cost=d+(255-ref.pixels[mid])*.12;
+                    if (cost<min) {min=cost;pair={a,dx,dy,d,cost};}
+                }
+                if (pair) candidates.push(pair);
+            }
+            let winner=best;
+            const scale=Math.max(...path.bounds)/104;
+            for (const {a,dx,dy,d} of candidates.sort((a,b)=>a.cost-b.cost).slice(0,5)) {
+                const len=Math.sqrt(d);
+                const point=(u,v)=>[0,1].map(k=>round((path.origin[k]+path.bounds[k]/2+
+                    ((k ? a>>7 : a%128)-63.5+((k?dy:dx)*u+(k?dx:-dy)*v)/len)*scale)/2.56));
+                for (const gap of [.55,1.25,Math.max(.55,len-5),len]) {
+                    for (const off of [-1,0,1]) for (const across of [0,-1,1,-2,2]) {
+                        const mid=len/2+off;
+                        const line=[point(mid-gap/2,across),point(mid+gap/2,across)];
+                        if (!validEdit(line)) continue;
+                        const trial=evaluate([...best.lines,line],winner.value);
+                        if (trial.value>winner.value && trial.extra<best.extra) winner=trial;
+                    }
+                }
+            }
+            if (winner===best) break;
+            best=winner;
+        }
+        return best.lines;
     }
     if (inspect) return best.value*100;
     // Compare folded alternatives on the same reference grid. Keep the original
