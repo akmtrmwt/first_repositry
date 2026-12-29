@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, residual=false, split=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const fixedPaper = model.duel_rules===5;
@@ -972,6 +972,21 @@
         trial[i]=line;
         return trial;
     }
+    // Translate and rotate short spans together. Opposing movements on
+    // adjacent samples change the local direction with little mass change.
+    function spanMove(state) {
+        const trial=state.lines.slice(), index=Math.floor(random()*trial.length);
+        const line=trial[index]=trial[index].slice();
+        const mid=Math.floor(random()*line.length), r=1+Math.floor(random()*4);
+        const angle=random()*Math.PI*2, scale=.08+random()*.8;
+        const mode=random()<.5 ? 1 : 0;
+        for (let k=Math.max(0,mid-r); k<=Math.min(line.length-1,mid+r); k++) {
+            const w=mode ? (k-mid)/r : 1-Math.abs(k-mid)/(r+1);
+            line[k]=[round(line[k][0]+w*scale*Math.cos(angle)),
+                     round(line[k][1]+w*scale*Math.sin(angle))];
+        }
+        return trial;
+    }
     // Approximate the joint effect of many edits on independent spans. Grid
     // deltas are additive only locally, so render every finalist again.
     function combine(state) {
@@ -979,7 +994,8 @@
         const base=state.grid.map((v,k)=>v-target.grid[k]);
         let winner=state;
         for (let step=0;step<rounds;step++) {
-            const trial=guides && step%4===0 ? guideMove(state) :
+            const trial=coupled && step%4===0 ? spanMove(state) :
+                guides && step%4===0 ? guideMove(state) :
                 rebuild && step%2===0 ? rebuildStroke(state) :
                 redraw && step%5<2 ? bendMove(state) : refine && step%4===3 ? microMove(state,step) :
                 step%3===0 ? mismatchMove(state,step>>1) :
