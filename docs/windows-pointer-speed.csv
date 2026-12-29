@@ -1,0 +1,13 @@
+﻿char,speed,seconds,expected,received,max_error_px,predicted,score,delta,os,chromium,run,reference,headed
+千,285,7.856,370,370,2e-05,99.53,99.53,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+千,400,6.89,370,370,2e-05,99.53,99.53,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+千,570,6.371,370,370,2e-05,99.53,99.53,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+千,1000,6.277,370,370,2e-05,99.53,99.53,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+曜,285,6.907,324,324,2e-05,99.21,99.21,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+曜,400,5.689,324,324,2e-05,99.21,99.21,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+曜,570,5.473,324,324,2e-05,99.21,99.21,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+曜,1000,5.426,324,324,2e-05,99.21,99.21,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+山,285,3.709,184,184,2e-05,99.91,99.91,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+山,400,3.341,184,184,2e-05,99.91,99.91,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+山,570,3.156,184,184,2e-05,99.91,99.91,0.0,Linux,156.0.8078.79,1,Windows ZIP,False
+山,1000,3.14,184,184,2e-05,99.91,99.91,0.0,Linux,156.0.8078.79,1,Windows ZIP,False

@@ -12,6 +12,7 @@ HASH = "b1ff3f970ca9b82329a39329781c90baf7a57268c73331b3ba3fb564b6f9dce0"
 CATALOG = ROOT/"profiles/site.jsonl"
 WINDOWS_CATALOG = ROOT/"profiles/site-windows.jsonl"
 TIMED_WIDTH = .029
+MAX_ROUTE_SPEED = 1000  # px/s on a 344px sheet
 
 
 def check_font(font):
@@ -31,7 +32,7 @@ def validate(row):
         raise ValueError("配布フォントにない文字です")
     if not paths or row["lines"] != len(paths) or not 0 < row["seconds"] < 10:
         raise ValueError("経路数または所要時間が不正です")
-    if not 0 < row["speed"] <= 1000 or not 0 <= row["score"] <= 99.95:
+    if not 0 < row["speed"] <= MAX_ROUTE_SPEED or not 0 <= row["score"] <= 99.95:
         raise ValueError("描画速度または点数が不正です")
     for line in paths:
         if len(line) < 2 or not all(0 < x < 100 and 0 < y < 100 for x, y in line):

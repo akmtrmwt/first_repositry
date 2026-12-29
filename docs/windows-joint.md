@@ -205,3 +205,24 @@ python multi_start.py @common --chars 土王 --variants 3 --out runs/auto/bars
 python multi_start.py @common --chars 千 --variants 11 --stages 6 --out runs/auto/sloped
 python multi_start.py @common --chars 水 --variants 3 --passes 24 --polish 20 --out runs/auto/curves
 ```
+
+### 対戦用経路をローカル練習画面で実測
+
+`45db3ed` のWindows経路をLinuxのChromiumで描画した。[測定記録](windows-pointer-speed.csv) は各条件1回。ここでの「曜」は対戦用の保存経路で、先の時間超過した初期経路とは異なる。練習用紙は幅344px、補間間隔7px。描画中のポインター座標を記録し、Windowsのお手本とルール5のローカル採点器で評価した。マッチングや確定操作は含まない。
+
+| 設定速度（px/秒） | 千（秒） | 曜（秒） | 山（秒） | 平均（秒） |
+|---:|---:|---:|---:|---:|
+| 285 | 7.856 | 6.907 | 3.709 | 6.157 |
+| 400 | 6.890 | 5.689 | 3.341 | 5.307 |
+| 570 | 6.371 | 5.473 | 3.156 | 5.000 |
+| 1000 | 6.277 | 5.426 | 3.140 | 4.948 |
+
+全12回で各筆画の受信点数が予定と一致し、座標誤差は最大0.00002px、得点差は0.00点。1,000px/秒は保存経路の検証上限で、サイトの上限は未確認。速度を上げてもマウス移動の送信回数は変わらない。実際の短縮幅は実行環境に依存する。
+
+Windowsのリポジトリ直下から次を実行する。初回は必要に応じて配布フォントを取得する。練習画面と採点はローカルで、対戦用経路は変更しない。
+
+```powershell
+python benchmark_speed.py --show --speeds 285 400 570 1000
+```
+
+結果は `runs/speed-*.csv` に保存される。`--repeat 3` で各条件を3回計測できる。既定では手元で描画したフォントを使い、保存済みのWindowsのお手本を使う場合は `--refs runs/windows/refs.zip` を指定する。追加した `input_delta` は同じお手本での受信座標と予定座標の得点差。`delta` は受信座標の得点から保存済みのWindows予測を引いた値。点数は小数第2位まで比較する。`max_error_px` が空欄なら筆画別の点数が合っていない。
