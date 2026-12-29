@@ -1,3 +1,4 @@
+import csv
 import tempfile
 import unittest
 from pathlib import Path
@@ -67,10 +68,12 @@ class DuelCatalogTests(unittest.TestCase):
             self.assertEqual(catalog.duel_catalog(), catalog.WINDOWS_CATALOG)
             rows = catalog.load(catalog.duel_catalog())
         self.assertEqual("".join(rows), w.CHARS)
+        with (w.ROOT/"docs/windows-rules6.csv").open(encoding="utf-8-sig") as f:
+            baseline = {x["char"]: float(x["official"]) for x in csv.DictReader(f)}
         for char, row in rows.items():
             speed, seconds = estimate(row["paths"], speed=catalog.DUEL_SPEED)
             self.assertEqual(speed, row["speed"], char)
             self.assertEqual(round(seconds, 3), row["seconds"], char)
             self.assertEqual(speed, 570, char)
             self.assertLessEqual(seconds, 9, char)
-            self.assertGreaterEqual(row["score"], 98, char)
+            self.assertGreaterEqual(row["score"], baseline[char], char)

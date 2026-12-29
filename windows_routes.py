@@ -30,7 +30,7 @@ def bind(handle, char, ref):
             const out = render(data);
             if (out.ref) out.ref = {...ref};
             if (data.mode === "timed") {
-                out.duel_rules = 5;
+                out.duel_rules = 6;
                 out.char = char;
             }
             return out;
@@ -166,7 +166,7 @@ def main():
         if set(refs) != set(rows):
             raise SystemExit("全字のお手本が必要です")
         stamp = folder / "reference.sha256"
-        digest = hashlib.sha256(b"duel-5\0" + path.read_bytes()).hexdigest()
+        digest = hashlib.sha256(b"duel-6\0" + path.read_bytes()).hexdigest()
         if args.resume and catalog.exists():
             if stamp.read_text(encoding="ascii") != digest:
                 parser.error("再開時のお手本ZIPまたは採点ルールが前回と異なります")

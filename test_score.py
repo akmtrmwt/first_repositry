@@ -30,6 +30,15 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(fixed["score"], 96.61)
         self.assertEqual(score(dict(images, ink=None)), fixed)
 
+    def test_duel6(self):
+        from skeleton import area_loss
+        self.assertEqual(placement(9750, (.05, 0), 1, side=179, rules=6), 9624)
+        self.assertEqual(placement(9750, (0, 0), 1.15, side=200, rules=6), 9542)
+        for args in [(.9, .75, 490), (1, .92, 490), (1, .75, 320)]:
+            self.assertEqual(area_loss(*args), 0)
+        self.assertAlmostEqual(area_loss(1, .87, 405), .0125)
+        self.assertAlmostEqual(area_loss(1, .7, 500), .065)
+
     def test_hi_central_gap(self):
         from local_score import central_gap_factor
         mask = np.zeros((128, 128))

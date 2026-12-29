@@ -125,7 +125,12 @@ def fragmentation_loss(ref, path, quality):
     return min(.14, .035*(extra + persistent), .6*(quality - .55))
 
 
-def geometry(ref, path, ref_box, path_box, area, *, report=None):
+def area_loss(quality, area, length):
+    """Rule 6 discounts high geometry scores when the raster match is weak."""
+    return np.clip((length-320)/170, 0, 1)*max(0, quality-.9)*min(.65, 5*max(0, .92-area))
+
+
+def geometry(ref, path, ref_box, path_box, area, *, report=None, rule6=False, char=None):
     a, b = features(ref), features(path)
     if not len(a) or not 0 < len(b) <= 2400:
         return 0
@@ -162,7 +167,18 @@ def geometry(ref, path, ref_box, path_box, area, *, report=None):
               -bars_penalty-distant)
     agreement = .69+.31*similarity-.85*missing-.4*penalty-distant
     quality = max(.11*area, mixed, strict, min(layout, agreement))
-    split = fragmentation_loss(ref, path, quality)
+    adjusted = quality
+    if rule6:
+        if char == "丸":
+            x, y, u, v = b[:, :4].T
+            hook = (x > 6) & (x < 34) & (y > -15) & (y < 28) & (u < -.3)
+            adjusted -= .09*min(1, hook.sum()/16)*max(0, 1-(abs(v[hook]) < .45).sum()/15)
+        if char == "糸" and similarity < .9:
+            xs = b[b[:, 1] > 21, 0]
+            skew = abs(xs.max(initial=0) + xs.min(initial=0))
+            adjusted -= min(1, (.9-similarity)/.08)*min(.06, .005*max(0, skew-4))
+        adjusted -= area_loss(adjusted, area, la)
+    split = fragmentation_loss(ref, path, adjusted)
     if report is not None:
         distribution = .28*abs(diff[:, 2])
         direction = .31*np.linalg.norm(diff[:, :2], axis=1)
@@ -177,5 +193,5 @@ def geometry(ref, path, ref_box, path_box, area, *, report=None):
                       bar_loss=100*bars_penalty, distant_loss=100*distant,
                       worst_row=1+worst//4, worst_col=1+worst%4,
                       worst_cell_loss=100*(distribution[worst]+direction[worst]),
-                      split_loss=100*split)
-    return quality - split
+                      rule6_loss=100*(quality-adjusted), split_loss=100*split)
+    return adjusted - split

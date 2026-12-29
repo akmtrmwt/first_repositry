@@ -60,13 +60,13 @@ def ink_cap(a, b, fine, ink, coverage, shape):
     return min(max(400, 10000-550*max(0, rounded(coverage*100)-47)), rounded(10000-8400*excess))
 
 
-def placement(shape, offset, ratio, *, side=None):
+def placement(shape, offset, ratio, *, side=None, rules=5):
     # Position and size are quantized before applying the two penalties.
     distance = math.hypot(*(rounded(v*512) for v in offset))/512
     size = (math.floor if ratio < 1 else math.ceil)(ratio*1000)
     if side is not None and 100 < abs(size-1000) < 440:
         gap = abs(size-1000)
-        relief = math.floor(min((gap-100)*.35, (440-gap)/2))
+        relief = math.floor(min((gap-100)*(.55 if rules == 6 and size > 1000 else .35), (440-gap)/2))
         span = side*1000/179.2
         size = (min(size+relief, math.ceil(span*math.sqrt(2))) if size < 1000
                 else max(size-relief, math.floor(span/math.sqrt(2))))
@@ -75,7 +75,8 @@ def placement(shape, offset, ratio, *, side=None):
     def penalty(value):
         squared = value**2
         return squared if side is None else squared*min(1, .25+squared/3)
-    return rounded(shape/(1+penalty(position_loss))/(1+penalty(size_loss)))
+    weight = .4 + .6*min(1, position_loss/.8)**2 if rules == 6 else 1
+    return rounded(shape/(1+weight*penalty(position_loss))/(1+penalty(size_loss)))
 
 
 def central_gap_factor(path):
@@ -98,8 +99,9 @@ def score(images, *, details=False, report=None):
         pixels = np.array(images[field]["pixels"]).reshape(128, 128)/255
         return np.where(pixels > .08, pixels, 0).astype(np.float32).astype(float)
 
-    # Monthly duel rules 5 use the fixed-width raster for both masks.
-    duel = images.get("duel_rules") == 5
+    # Monthly duel rules 5 and 6 use the fixed-width raster for both masks.
+    rules = images.get("duel_rules")
+    duel = rules in (5, 6)
     if duel:
         images = dict(images, ink=images["path"])
     ref, ink, path = map(mask, ("ref", "ink", "path"))
@@ -127,21 +129,21 @@ def score(images, *, details=False, report=None):
     area = ((.46*f1+.34*iou+.2*tight)*penalty*faint*distortion)**.94
     side = max(box) if duel else None
     shape = geometry(ref, path, target, np.array(images["path"]["bounds"]), area,
-                     report=report)
+                     report=report, rule6=rules == 6, char=images.get("char"))
     if duel and images.get("char") == "非":
         shape *= central_gap_factor(path)
     raw = math.floor(shape*(1-images["wobble"])*penalty*min(1, ratio/.3)*10000)
     cents = min(9995, raw, ink_cap(a, b, fine, ink, coverage, shape))
-    result = dict(score=placement(cents, offset, scale, side=side)/100, recall=rounded(100*recall),
+    result = dict(score=placement(cents, offset, scale, side=side, rules=rules)/100, recall=rounded(100*recall),
                 precision=rounded(100*precision), ink=rounded(100*ratio),
                 size=rounded(100*scale), offset=rounded(100*math.hypot(*offset)))
     if report is not None:
-        centered = placement(cents, (0, 0), scale, side=side)/100
+        centered = placement(cents, (0, 0), scale, side=side, rules=rules)/100
         # Diagnostic upper bound with the current ink, wobble and placement.
         # Replace only the geometry factor with 1. This never selects a route.
         ideal_raw = math.floor((1-images["wobble"])*penalty*min(1, ratio/.3)*10000)
         ideal_cap = ink_cap(a, b, fine, ink, coverage, 1)
-        report["perfect_geometry"] = placement(min(9995, ideal_raw, ideal_cap), offset, scale, side=side)/100
+        report["perfect_geometry"] = placement(min(9995, ideal_raw, ideal_cap), offset, scale, side=side, rules=rules)/100
         report.update(wobble_loss=100*shape*images["wobble"],
                       ink_and_rounding_loss=100*shape*(1-images["wobble"])-cents/100,
                       size_loss=cents/100-centered, offset_loss=centered-result["score"])

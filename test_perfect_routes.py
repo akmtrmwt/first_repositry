@@ -76,5 +76,6 @@ class PerfectRouteTests(unittest.TestCase):
 
     def test_catalog(self):
         rows = load(WINDOWS_CATALOG)
-        for c in "未上工亡七干中":
+        self.assertGreaterEqual(rows["未"]["score"], 99.35)
+        for c in "上工亡七干中":
             self.assertEqual(rows[c]["score"], 99.95)

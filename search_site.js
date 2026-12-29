@@ -1,8 +1,9 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, joinGaps=false}) => {
+(render, {char, paths, rounds, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, fillGaps=false, joinGaps=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
-    const fixedPaper = model.duel_rules===5;
+    const rule6 = model.duel_rules===6;
+    const fixedPaper = rule6 || model.duel_rules===5;
     const size = 128*128;
     const offsets = [-128,-127,1,129,128,127,-1,-129];
     const disk = [];
@@ -112,7 +113,7 @@
             }
         } while (active.length<before);
         if (inverse || thinOnly) return active;
-        if (anchor && active.length===anchor.active.length &&
+        if (anchor && !(rule6 && target.length>320) && active.length===anchor.active.length &&
                 image.bounds.every((v,k)=>v===anchor.path.bounds[k]) &&
                 active.every((v,k)=>v===anchor.active[k])) return null;
         const stretch = [0,1].map(k=>Math.max(1/1.28,Math.min(1.28,
@@ -144,7 +145,7 @@
             length+=weight;
             if (timed && u>=.6) addBar(bars,((p%128)-64)*stretch[0],((p>>7)-64)*stretch[1]);
             const x=((p%128)-64)*stretch[0]/26+1.5, y=((p>>7)-64)*stretch[1]/26+1.5;
-            if (variant>=7) points.push(x*26,y*26,u,v,weight);
+            if (variant>=7 || rule6) points.push(x*26,y*26,u,v,weight);
             for (let j=Math.max(0,Math.floor(y));j<4 && j<y+1;j++)
                 for (let i=Math.max(0,Math.floor(x));i<4 && i<x+1;i++) {
                     const w=weight*(1-Math.abs(x-i))*(1-Math.abs(y-j)), k=3*(4*j+i);
@@ -158,7 +159,7 @@
     }
     // Approximate the agreement branch for routes with good grid scores
     // but misplaced strokes. One pairwise pass gives both nearest distances.
-    function agreementLoss(a,b) {
+    function agreementLoss(a,b,result) {
         const da=new Float64Array(a.length/5).fill(400);
         const db=new Float64Array(b.length/5).fill(400);
         // Inspect nearby buckets first. A pair farther than both current
@@ -211,10 +212,102 @@
             return [quality/total,gap/total];
         }
         const [qa,ga]=stats(a,da), [qb,gb]=stats(b,db);
-        return .31*(1-.65*Math.min(qa,qb)-.35*Math.max(qa,qb))+
+        result.similarity=.65*Math.min(qa,qb)+.35*Math.max(qa,qb);
+        return .31*(1-result.similarity)+
                .85*(Math.abs(ga-gb)+.22*Math.min(ga,gb));
     }
     const target=features(ref);
+    // Rule 6 uses blurred pixel overlap even when the skeleton is unchanged.
+    // Cache the reference and use separable convolutions for the two scales.
+    function rasterScorer() {
+        const temp=new Float32Array(size);
+        function blur(sigma) {
+            const radius=Math.ceil(3*sigma);
+            const weights=Array.from({length:radius+1},(_,i)=>Math.exp(-.5*(i/sigma)**2));
+            const sum=2*weights.reduce((a,b)=>a+b)-1;
+            const kernel=Float32Array.from(weights,w=>w/sum);
+            return (src,previous,box)=>{
+                // A changed pixel affects only its kernel support. Always read
+                // the full input halo, including rows above and below the edit.
+                const dst=previous ? previous.slice() : new Float32Array(size);
+                const left=Math.max(0,box.left-radius), right=Math.min(127,box.right+radius);
+                const top=Math.max(0,box.top-radius), bottom=Math.min(127,box.bottom+radius);
+                for (let y=Math.max(0,top-radius);y<=Math.min(127,bottom+radius);y++) {
+                    for (let x=left;x<=right;x++) {
+                        const i=y*128+x;
+                        let v=src[i]*kernel[0];
+                        for (let d=1;d<=radius;d++)
+                            v+=kernel[d]*((x>=d?src[i-d]:0)+(x+d<128?src[i+d]:0));
+                        temp[i]=v;
+                    }
+                }
+                for (let y=top;y<=bottom;y++) {
+                    for (let x=left;x<=right;x++) {
+                        const i=y*128+x;
+                        let v=temp[i]*kernel[0];
+                        for (let d=1;d<=radius;d++)
+                            v+=kernel[d]*((y>=d?temp[i-128*d]:0)+(y+d<128?temp[i+128*d]:0));
+                        dst[i]=v;
+                    }
+                }
+                return dst;
+            };
+        }
+        const broad=blur(3.2), fine=blur(1.5);
+        function mask(image,previous) {
+            const box={left:128,top:128,right:-1,bottom:-1};
+            const pixels=new Float32Array(size);
+            let mass=0, count=0;
+            for (let i=0;i<size;i++) {
+                const v=image.pixels[i];
+                if (!previous || previous.raw[i]!==v) {
+                    box.left=Math.min(box.left,i%128);
+                    box.right=Math.max(box.right,i%128);
+                    box.top=Math.min(box.top,i>>7);
+                    box.bottom=Math.max(box.bottom,i>>7);
+                }
+                if (v>20) {
+                    pixels[i]=v/255;
+                    mass+=pixels[i];
+                    if (pixels[i]>.2) count++;
+                }
+            }
+            return {pixels,mass,raw:image.pixels,coverage:count/(104*104),
+                a:broad(pixels,previous?.a,box),b:fine(pixels,previous?.b,box)};
+        }
+        const r=mask(ref);
+        function level(blurred,min,factor) {
+            let sum=0;
+            for (let i=0;i<size;i++) sum+=r.pixels[i]*blurred[i];
+            return Math.max(min,sum/r.mass)*factor;
+        }
+        const wide=level(r.a,.08,.86), tight=level(r.b,.12,.88);
+        const limit=Math.max(.52,2.25*r.coverage);
+        function harmonic(a,b) {return 2*a*b/Math.max(1e-12,a+b);}
+        const cache=new WeakMap();
+        return (path,anchor)=>{
+            const p=mask(path,cache.get(anchor));
+            cache.set(path,p);
+            let a=0,b=0,c=0,d=0,intersection=0,union=0;
+            for (let i=0;i<size;i++) {
+                a+=r.pixels[i]*Math.min(1,p.a[i]/wide);
+                b+=p.pixels[i]*Math.min(1,r.a[i]/wide);
+                c+=r.pixels[i]*Math.min(1,p.b[i]/tight);
+                d+=p.pixels[i]*Math.min(1,r.b[i]/tight);
+                intersection+=Math.min(r.a[i],p.a[i]);
+                union+=Math.max(r.a[i],p.a[i]);
+            }
+            const mix=.46*harmonic(a/r.mass,b/p.mass)+.34*intersection/union+.2*harmonic(c/r.mass,d/p.mass);
+            const ink=p.mass/r.mass;
+            const fill=Math.max(.15,1-.85*Math.max(0,p.coverage-limit)/Math.max(.05,1-limit));
+            const excess=Math.max(.06,1/(1+(1.2*Math.max(0,ink-1.38))**1.6));
+            const small=Math.max(.22,Math.min(1,(Math.max(...path.bounds)/256-.04)/.2));
+            const aspect=ref.bounds[0]*path.bounds[1]/(ref.bounds[1]*path.bounds[0]);
+            const distortion=Math.max(.55,1-.26*Math.max(0,Math.max(aspect,1/aspect)-1.4));
+            return (mix*fill*excess*small*distortion*Math.max(.12,Math.min(1,(ink/.48)**.9)))**.94;
+        };
+    }
+    let areaScore;
     function samples(line) {
         const points=[{x:line[0][0]/100,y:line[0][1]/100}];
         const brush=v=>.029*(1.22-.52*Math.min(1,v/.0028));
@@ -454,7 +547,7 @@
         }
         return {paths:[best],attempts};
     }
-    const layers=variant ? {path:new WeakMap(), ink:new WeakMap()} : null;
+    const layers=variant && !(inspect && rule6) ? {path:new WeakMap(), ink:new WeakMap()} : null;
     const retained=new WeakMap();
     function sampled(line) {
         if (!layers) return samples(line);
@@ -531,10 +624,10 @@
             const aspect=Math.abs(Math.log(stretch[0]/stretch[1]));
             loss+=Math.max(0,change/Math.max(1,total)-.12)+barPenalty(target.bars,bars)
                 +.36*Math.max(0,aspect-.12);
-            if (variant>=7) {
+            if (variant>=7 || rule6) {
                 // Agreement and placement can only decrease the layout score.
                 if (reject(1-loss*(1-balance/2), floor)) return {value:0,grid};
-                disagreement=agreementLoss(target.points,points);
+                disagreement=agreementLoss(target.points,points,result);
                 result.layoutLoss=loss;
                 // When the two losses tie, a strict maximum can block both
                 // edits. Briefly favor their mean before restoring the maximum.
@@ -546,6 +639,31 @@
                 parts=groups(original);
                 extra=Math.max(0,parts.length-target.parts.length);
                 if (extra) persistent=Math.max(0,groups(original,3).length-target.parts.length);
+            }
+            if (rule6 && char==="丸") {
+                let hook=0, diagonal=0;
+                for (let i=0;i<points.length;i+=5) {
+                    const x=points[i]-39, y=points[i+1]-39;
+                    if (x>6 && x<34 && y>-15 && y<28 && points[i+2]<-.3) {
+                        hook++;
+                        if (Math.abs(points[i+3])<.45) diagonal++;
+                    }
+                }
+                loss+=.09*Math.min(1,hook/16)*Math.max(0,1-diagonal/15);
+            }
+            if (rule6 && char==="糸" && result.similarity<.9) {
+                let left=0,right=0;
+                for (let i=0;i<points.length;i+=5) if (points[i+1]>60) {
+                    left=Math.min(left,points[i]-39);
+                    right=Math.max(right,points[i]-39);
+                }
+                loss+=Math.min(1,(.9-result.similarity)/.08)*Math.min(.06,.005*Math.max(0,Math.abs(left+right)-4));
+            }
+            if (rule6 && loss<.1 && target.length>320) {
+                if (reject(1-loss,floor)) return {value:0,grid};
+                areaScore ??= rasterScorer();
+                const weight=Math.min(1,(target.length-320)/170);
+                loss+=weight*(.1-loss)*Math.min(.65,5*Math.max(0,.92-areaScore(path,anchor?.path)));
             }
             const split=extra && Math.min(.14,.035*(extra+persistent),.6*Math.max(0,.45-loss));
             // During a local search approximate ink extents by the fixed-width path.
@@ -560,7 +678,7 @@
             let quantized=(scale<1?Math.floor:Math.ceil)(scale*1000);
             const gap=Math.abs(quantized-1000);
             if (fixedPaper && gap>100 && gap<440) {
-                const relief=Math.floor(Math.min((gap-100)*.35,(440-gap)/2));
+                const relief=Math.floor(Math.min((gap-100)*(rule6 && quantized>1000 ? .55 : .35),(440-gap)/2));
                 const span=Math.max(...box)*1000/179.2;
                 quantized=quantized<1000 ? Math.min(quantized+relief,Math.ceil(span*Math.SQRT2))
                                          : Math.max(quantized-relief,Math.floor(span/Math.SQRT2));
@@ -569,7 +687,8 @@
             const sizeLoss=Math.max(0,Math.abs(quantized-1000)/1000-.05)/.26;
             const penalty=v=>v*v*(fixedPaper ? Math.min(1,.25+v*v/3) : 1);
             const factor=fixedPaper && char==="非" ? centralGapFactor(path.pixels) : 1;
-            const value=factor*(1-loss-split)*(1-wobble)/(1+penalty(positionLoss))/(1+penalty(sizeLoss));
+            const weight=rule6 ? .4+.6*Math.min(1,positionLoss/.8)**2 : 1;
+            const value=factor*(1-loss-split)*(1-wobble)/(1+weight*penalty(positionLoss))/(1+penalty(sizeLoss));
             return {lines,parts,path,extra,value,offset,scale,active,grid,points,disagreement,
                 moments:result.moments,thinMask:result.thinMask,layoutLoss:result.layoutLoss};
         }
@@ -667,6 +786,86 @@
         return win.lines;
     }
     let best=evaluate(paths);
+    if (fillGaps) {
+        // Extend the edge of a stroke only where the reference has missing ink.
+        // Search in normalized mask space, then undo the crop for the mouse path.
+        const {bounds,origin}=best.path;
+        const scale=Math.max(...bounds)/104;
+        const project=(x,y)=>[x,y].map((v,i)=>round((origin[i]+bounds[i]/2+
+            (v-63.5)*scale)/2.56));
+        let seed=variant;
+        const rng=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+        // Reclaim input samples from nearly straight parts of the original
+        // strokes. Keep the endpoints that control the normalization box.
+        if (refine) {
+            const reduce=(line,tol)=>{
+                const kept=[line[0]];
+                for(let i=1;i<line.length-1;i++) {
+                    const [x,y]=line[i], [a,b]=kept.at(-1), [u,v]=line[i+1];
+                    const dx=u-a,dy=v-b;
+                    const t=Math.max(0,Math.min(1,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy||1)));
+                    if (Math.hypot(x-a-dx*t,y-b-dy*t)>tol) kept.push(line[i]);
+                }
+                kept.push(line.at(-1));
+                return kept.length<line.length && validEdit(kept) ? kept : line;
+            };
+            for (const tol of [.45,.24,.1]) {
+                const lines=paths.map(line=>reduce(line,tol));
+                const next=evaluate(lines);
+                if (next.value>best.value-.018 &&
+                    next.path.bounds.every((v,i)=>v===bounds[i] && next.path.origin[i]===origin[i])) {
+                    best=next;
+                    if (layers) layers.base=new Set(lines.map(sampled));
+                    break;
+                }
+            }
+        }
+        let missing=[],previous;
+        for(let step=0; step<rounds && best.value<goal; step++) {
+            const ink=best.path.pixels;
+            if (previous!==ink) {
+                previous=ink;
+                missing=[];
+                for(let i=0;i<size;i++) if (ref.pixels[i]-ink[i]>110) missing.push(i);
+            }
+            if (!missing.length) break;
+            const p=missing[Math.floor(rng()*missing.length)], x=p%128,y=p>>7;
+            let near=100,dx=0,dy=0;
+            for(let a=-5;a<=5;a++) for(let b=-5;b<=5;b++) {
+                const d=a*a+b*b;
+                if (d<near && ink[p+a+128*b]>165) {near=d;dx=a;dy=b;}
+            }
+            if (!near || near>25) continue;
+            const s=Math.sqrt(near);
+            dx/=s;dy/=s;
+            const depth=1.15+rng()*1.4;
+            const cx=x+depth*dx,cy=y+depth*dy;
+            const point=(d,t)=>project(cx+dx*d-dy*t,cy+dy*d+dx*t);
+            const span=1+Math.floor(rng()*18);
+            function extend(sign) {
+                let t=0;
+                while(t<span) {
+                    const i=Math.round(x-sign*dy*(t+1))+128*Math.round(y+sign*dx*(t+1));
+                    if (ref.pixels[i]<90 || ink[i]>200) break;
+                    t++;
+                }
+                return sign*Math.max(.35,t);
+            }
+            const a=extend(-1),b=extend(1);
+            const lines=[...best.lines,[point(0,a),point(0,b)]];
+            if (rng()<.35) {
+                const d=2.1+rng()*1.7;
+                lines.push([point(d,a),point(d,b)]);
+            }
+            const trial=evaluate(lines,best.value,best);
+            if (trial.value>best.value && trial.path.bounds.every((v,k)=>v===bounds[k] && trial.path.origin[k]===origin[k])) {
+                if (layers?.base) for (const line of lines.slice(best.lines.length)) layers.base.add(sampled(line));
+                best=trial;
+            }
+        }
+        return best.lines;
+    }
+
     if (priority==="auto") {
         const losses=Array.from({length:16},(_,cell)=>{
             const i=3*cell;
@@ -794,7 +993,7 @@
         }
         return best.lines;
     }
-    if (inspect) return best.value*100;
+    if (inspect) return rule6 ? Math.min(99.95,best.value*100) : best.value*100;
     // Compare folded alternatives on the same reference grid. Keep the original
     // as a benchmark, but refine only a route that actually contains a return.
     let focus=[];

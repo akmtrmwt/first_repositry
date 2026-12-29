@@ -92,8 +92,9 @@ class InverseStrokeTests(unittest.TestCase):
         rows = load(WINDOWS_CATALOG)
         self.assertTrue(set(RELATED) <= rows.keys())
         self.assertEqual(len(RELATED), len(set(RELATED)))
-        self.assertEqual(rows["本"]["score"], 99.95)
-        self.assertIs(junction(None, rows["本"], None), rows["本"])
+        self.assertGreaterEqual(rows["本"]["score"], 99.69)
+        perfect = dict(rows["本"], score=99.95)
+        self.assertIs(junction(None, perfect, None), perfect)
 
     def test_junction_compares_full_score_and_centerline(self):
         row = dict(char="未", score=98.49, paths=[])

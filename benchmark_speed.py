@@ -1,4 +1,4 @@
-"""Measure real pointer delivery on the local practice sheet under duel rules 5."""
+"""Measure real pointer delivery on the local practice sheet under duel rules 6."""
 import argparse
 import csv
 import math

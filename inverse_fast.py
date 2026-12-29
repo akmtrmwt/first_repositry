@@ -18,7 +18,7 @@ def init(font, refs):
             const {char,ref,options,speed,seed,rounds,passes,target=99.70,continuous=false,align=0,patience=0}=JSON.parse(raw);
             ref.pixels = Array.from(atob(ref.pixels), c=>c.charCodeAt(0));
             const fixed = data=>data.pathOnly || data.inkOnly ? render(data) :
-                {ref,duel_rules:5,char};
+                {ref,duel_rules:6,char};
             const params={char,speed,timed:true,reuseCanvas:true,pointLimit:continuous?500:0,cells:true,plateau:true,limit:9};
             const inspect=paths=>search(fixed,{...params,paths,variant:seed,inspect:true});
             const ranks=options.map(inspect);
