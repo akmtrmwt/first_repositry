@@ -265,7 +265,7 @@ def set_name(page, name):
 
 
 def session(page, rows, root, *, series=False, show=False, name=None, rated=True,
-            matches=None, stopping=lambda: False, goal=None):
+            matches=None, stopping=lambda: False, goal=None, before_match=None, after_match=None):
     page.set_default_timeout(8000)
     lobby(page, rated)
     if show:
@@ -278,6 +278,8 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
             raise SystemExit("全国対戦画面から移動したため停止しました")
         if goal and not goal.allow(page, stopping):
             return
+        if before_match:
+            before_match(page)
         folder = new_match(root)
         report = dict(start=datetime.now().astimezone().isoformat(), rated=rated, rounds=[])
         try:
@@ -292,6 +294,8 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
                 source = "試合中の表示" if report["rating_source"] == "live" else "結果の矢印左側"
                 print(f"判定用レート {report['match_rating']}（{source}）", flush=True)
             save(folder, report)
+            if after_match:
+                after_match(report)
             if report.get("scores"):
                 print(match_summary(report), flush=True)
             page.locator(".brush-verdict").scroll_into_view_if_needed()
@@ -328,7 +332,7 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
         lobby(page, rated)
 
 
-def run_series(page, rows, root, name, matches, goal=None):
+def run_series(page, rows, root, name, matches, goal=None, *, before_match=None, after_match=None):
     stop = False
 
     def request_stop(signum, frame):
@@ -339,7 +343,8 @@ def run_series(page, rows, root, name, matches, goal=None):
     previous = signal.signal(signal.SIGINT, request_stop)
     try:
         session(page, rows, root, series=True, show=True, name=name,
-                matches=matches, stopping=lambda: stop, goal=goal)
+                matches=matches, stopping=lambda: stop, goal=goal,
+                before_match=before_match, after_match=after_match)
     finally:
         signal.signal(signal.SIGINT, previous)
 

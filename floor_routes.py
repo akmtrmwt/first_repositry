@@ -75,7 +75,7 @@ def improve(task):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path)
-    p.add_argument("--goal", type=float, choices=(99.50, 99.70), default=TARGET)
+    p.add_argument("--goal", type=float, choices=(99.50, 99.60, 99.70), default=TARGET)
     p.add_argument("--custom", type=Path)
     p.add_argument("--passes", type=int, default=18)
     p.add_argument("--rounds", type=int, default=160)
