@@ -142,8 +142,8 @@ def rank_candidates(handle, params):
     return json.loads(handle.evaluate(_SEARCH_JSON, payload))
 
 
-def refine_scale(handle, row, seed, steps, goal, loss, dense=False):
-    """Restart from two nearby raster sizes and retain only replayed improvements."""
+def refine_scale(handle, row, seed, steps, goal, loss, dense=False, *, wide=False):
+    """Restart from alternative raster sizes and retain only replayed improvements."""
     char = row["char"]
     best = source = row
     params = dict(char=char, speed=DUEL_SPEED, variant=seed, cells=True, timed=True,
@@ -159,7 +159,7 @@ def refine_scale(handle, row, seed, steps, goal, loss, dense=False):
             source = trial
     if best["score"] >= goal:
         return best
-    seeds = rank_candidates(handle, dict(params, paths=source["paths"], scaleSeeds=True))
+    seeds = rank_candidates(handle, dict(params, paths=source["paths"], scaleSeeds="wide" if wide else True))
     for lines in seeds:
         current = check(handle, char, lines)
         if not current or current["score"] < 96.6:
@@ -199,7 +199,8 @@ def improve(task):
     cell_first = len(options) > 1 and options[1]
     restart = options[2] if len(options) > 2 else None
     dense = len(options) > 3 and options[3]
-    scale = len(options) > 6 and options[6]
+    wide = len(options) > 7 and options[7]
+    scale = wide or (len(options) > 6 and options[6])
     deep = len(options) > 5 and options[5]
     compact = deep or (len(options) > 4 and options[4])
     staged = center_first or cell_first or restart is not None or compact
@@ -208,7 +209,7 @@ def improve(task):
     char = row["char"]
     tag = f"layout-v2-{seed}-{steps}-{goal}-{margin}-{paired}"
     if scale:
-        tag += "-scale"
+        tag += "-wide-scale" if wide else "-scale"
     if compact:
         tag += "-deep-compact" if deep else "-compact"
     if dense:
@@ -231,7 +232,7 @@ def improve(task):
         current = row
         rounds = 15 if center_first else 12 if cell_first else 1
         if scale:
-            state["row"] = refine_scale(handle, row, seed, steps, goal, loss, dense)
+            state["row"] = refine_scale(handle, row, seed, steps, goal, loss, dense, wide=wide)
             rounds = 0
         if restart is not None:
             # Only reuse coordinates. Scores, speeds and counts may be from
@@ -353,6 +354,8 @@ def main():
                       help="Allow more pruning before up to 21 refinement rounds")
     mode.add_argument("--scale-first", action="store_true",
                       help="Try two nearby raster sizes, then refine each for up to 21 rounds")
+    mode.add_argument("--wide-scale", action="store_true",
+                      help="Try up to three larger scale changes before refining each route")
     mode.add_argument("--restart-from", type=Path, metavar="CATALOG",
                       help="Rescore an alternate JSONL catalog and refine its coordinates for up to 14 rounds")
     parser.add_argument("--dense", action="store_true",
@@ -380,10 +383,11 @@ def main():
         if state["row"]["score"] < args.goal:
             tasks.append((state["row"]["score"], path))
     low_first = (args.center_first or args.worst_cell_first or alternates or args.dense
-                 or args.compact_first or args.deep_compact or args.scale_first)
+                 or args.compact_first or args.deep_compact or args.scale_first or args.wide_scale)
     work = [(path, args.seed, args.steps, args.goal, args.margin, args.paired, args.center_first,
              args.worst_cell_first, alternates.get(path.stem), args.dense, args.compact_first,
-             args.deep_compact, args.scale_first) for _, path in sorted(tasks, reverse=not low_first)]
+             args.deep_compact, args.scale_first, args.wide_scale)
+            for _, path in sorted(tasks, reverse=not low_first)]
     if not work:
         return
     with multiprocessing.Pool(args.workers, initializer=init,

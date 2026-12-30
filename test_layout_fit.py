@@ -51,15 +51,15 @@ class PrepareTest(unittest.TestCase):
         old = dict(char="美", score=99.64, points=499, paths=[[[2, 2], [8, 8]]])
         with patch.object(fit, "rank_candidates") as rank, patch.object(fit, "check") as check, \
                 patch.object(fit, "propose") as propose:
-            for final in (99.60, 99.81):
+            for final, wide in ((99.60, False), (99.81, True)):
                 rank.side_effect = [{"paths": ["trim"]}, [["bad"], ["good"]]]
                 check.side_effect = [dict(old, score=99.57, points=375, paths=["trim"]),
                                      None, dict(old, score=final, paths=["good"])]
                 propose.return_value = [["good"]]
-                result = fit.refine_scale(None, old, 2171, 100, 99.8, .0018)
+                result = fit.refine_scale(None, old, 2171, 100, 99.8, .0018, wide=wide)
                 self.assertEqual(result["score"], max(old["score"], final))
                 self.assertEqual(rank.call_args.args[1]["paths"], ["trim"])
-                self.assertTrue(rank.call_args.args[1]["scaleSeeds"])
+                self.assertEqual(rank.call_args.args[1]["scaleSeeds"], "wide" if wide else True)
                 self.assertEqual(result["paths"], ["good"] if final > old["score"] else old["paths"])
 
     def test_preserve_snapshot_and_existing_candidate(self):
@@ -101,11 +101,11 @@ class LayoutTest(unittest.TestCase):
                               plateau=True, goal=.99805, suggestions=choices)
                 expected = handle.evaluate(fit.j.SEARCH, params)
                 self.assertEqual(fit.rank_candidates(handle, params), expected)
-                if char == "美":
+                if char in "美口":
                     params.pop("suggestions")
-                    params["scaleSeeds"] = True
+                    params["scaleSeeds"] = "wide" if char == "口" else True
                     seeds = fit.rank_candidates(handle, params)
-                    self.assertIn(len(seeds), (1, 2))
+                    self.assertIn(len(seeds), (1, 2, 3) if char == "口" else (1, 2))
                     for lines in seeds:
                         self.assertEqual(len(lines), row["lines"])
                         self.assertIsNotNone(fit.check(handle, char, lines))

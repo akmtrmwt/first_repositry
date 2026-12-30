@@ -122,6 +122,12 @@ python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.j
 python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .020 --seed 367819 --steps 7200 --scale-first --chars 黒美然
 ```
 
+通常の倍率変更で伸びない文字には `--wide-scale` を指定できる。長辺を基準に3〜7画素の縮小と3〜6画素の拡大を1画素刻みで試す。縦倍率は9通り、位置は7通りで最大567通りになる。候補の順位付けでは中心線のずれ、配置の誤差、総合点の減点の重みを1、0.14、0.08にして、横倍率の異なる最大3候補を調整する。採用条件と時間・入力制限は通常と同じ。「口」の試験では、4画素分の拡大から調整した経路で99.64点から99.70点に改善した。
+
+```bash
+python layout_fit.py --prepare --root runs/wide-trial --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .020 --seed 326913 --steps 7200 --wide-scale --chars 口今
+```
+
 ## オフラインでの再採点と一覧照合
 
 `python audit_windows.py` は全1,068字の対戦用経路を読み、`docs/windows-scores.csv` の文字順、経路ID、予測点、推定時間を確認する。Windowsのお手本と「氏」の個別データを使い、ローカルのChromiumで再描画する。再計算した得点、速度、時間、画数、入力数が保存値と異なる場合や、実行中に対象経路が更新された場合は失敗する。実対戦やサイトへの接続は不要。

@@ -798,11 +798,13 @@
     let best=evaluate(paths);
     if (scaleSeeds) {
         // Try small changes relative to the current raster size. Keep only
-        // one translation per scale pair, then take two distinct widths.
+        // one translation per scale pair, then select distinct widths.
         const span=Math.max(...best.path.bounds);
         const candidates=[];
-        for (let i=-2;i<=2;i+=.5) for (let j=-1;j<=1;j+=.5) {
-            if (!i && !j) continue;
+        const broad=scaleSeeds==="wide";
+        const range=broad ? 2 : 1;
+        for (let i=broad ? -7 : -2;i<=(broad ? 6 : 2);i+=broad ? 1 : .5) for (let j=-range;j<=range;j+=.5) {
+            if (broad ? Math.abs(i)<3 : !i && !j) continue;
             const sx=1+i/span, sy=sx+j/180;
             let local;
             for (let d=0;d<7;d++) {
@@ -812,7 +814,7 @@
                 if (!lines.every(validEdit)) continue;
                 const t=evaluate(lines);
                 if (!t.lines || !Number.isFinite(t.disagreement+t.layoutLoss)) continue;
-                const cost=t.disagreement+.24*t.layoutLoss+.16*(1-t.value);
+                const cost=t.disagreement+(broad ? .14 : .24)*t.layoutLoss+(broad ? .08 : .16)*(1-t.value);
                 if (!local || cost<local.cost)
                     local={i,cost,lines,value:t.value,err:t.disagreement};
             }
@@ -823,7 +825,7 @@
             if (widths.has(c.i)) continue;
             result.push(c.lines);
             widths.add(c.i);
-            if (result.length===2) break;
+            if (result.length===(broad ? 3 : 2)) break;
         }
         return result;
     }
