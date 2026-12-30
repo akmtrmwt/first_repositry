@@ -10,6 +10,19 @@ from site_catalog import WINDOWS_CATALOG, load, route_id
 
 
 class PrepareTest(unittest.TestCase):
+    def test_subdivide_exposes_mouse_samples(self):
+        line = [[10, 12], [24, 20], [24, 20], [24, 28]]
+        expanded = fit.subdivide(line)
+        self.assertGreater(len(expanded), len(line))
+        self.assertEqual(expanded[0], line[0])
+        self.assertEqual(expanded[-1], line[-1])
+        original = fit.samples([line], fit.DUEL_SPEED)["strokes"][0]
+        split = fit.samples([expanded], fit.DUEL_SPEED)["strokes"][0]
+        self.assertEqual(len(original), len(split))
+        for a, b in zip(original, split):
+            for field in ("x", "y", "t"):
+                self.assertAlmostEqual(a[field], b[field])
+
     def test_restart_rescores_and_retains_best(self):
         old = dict(char="貸", paths=[[[3, 3], [8, 8]]], score=99.53, speed=570)
         seed = dict(old, paths=[[[5, 5], [9, 9]]], score=99.95)
@@ -63,12 +76,12 @@ class LayoutTest(unittest.TestCase):
         self.addCleanup(fit.j.browser.close)
         rows = load(WINDOWS_CATALOG)
         with tempfile.TemporaryDirectory() as folder:
-            for char in "氏候報貧":
+            for char in "氏候報貧村":
                 row = rows[char]
                 path = Path(folder)/f"{char}.json"
                 path.write_text(json.dumps(dict(input=route_id(row), before=row["score"],
                                                 row=row, stages=[])), encoding="utf8")
-                task = path, 716000, 500, 99.95, 0, char == "候", char == "報", char == "貧"
+                task = path, 716000, 500, 99.95, 0, char in "候村", char == "報", char == "貧", None, char == "村"
                 _, before, after = fit.improve(task)
                 self.assertGreaterEqual(after, before)
                 saved = path.read_bytes()

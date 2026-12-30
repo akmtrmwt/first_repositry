@@ -66,3 +66,13 @@ python layout_fit.py --root runs/next998 --custom runs/inv990/custom.json --libr
 git show 9fd21c6:profiles/site-windows.jsonl > runs/previous.jsonl
 python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/varied.so --goal 99.80 --margin .018 --seed 420027 --steps 6900 --restart-from runs/previous.jsonl --chars 在貸協
 ```
+
+## 長い線の途中を独立に調整する
+
+`--dense` で、マウス移動時に補間される位置を探索用の制御点にする。従来は両端を動かすと途中の線もまとめて移動していた。途中の点を独立に動かすと、始点や終点の位置を保ったまま、線の一部の向きや曲がり方を変えられる。
+
+変更しなかった筆画は元の座標列に戻し、保存候補を実際の入力間隔で再描画する。移動によって入力数が変わる場合もあるため、保存時には引き続き500入力、80画、9秒の上限を確認する。`--paired` と併用すると別々の筆画の変更を組み合わせられる。
+
+```bash
+python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/varied.so --goal 99.80 --margin .014 --seed 875192 --steps 10900 --dense --paired --chars 村美貸
+```

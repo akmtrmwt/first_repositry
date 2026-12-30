@@ -3,6 +3,7 @@ import argparse
 import base64
 import ctypes as ct
 import json
+import math
 import multiprocessing
 import shutil
 from pathlib import Path
@@ -12,7 +13,7 @@ import numpy as np
 import joint_routes as j
 from local_score import blur
 from auto_pass import check
-from optimize_ki import samples
+from optimize_ki import GAP, SIDE, samples
 from site_catalog import DUEL_SPEED, MAX_DUEL_STROKES, WINDOWS_CATALOG, load, route_id, validate
 from skeleton import compare_points, features, grid
 
@@ -120,16 +121,30 @@ def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False)
             for proposal in np.split(points, variants)]
 
 
+def subdivide(line):
+    """Expose interpolated mouse positions as independently movable controls."""
+    result = [line[0]]
+    for a, b in zip(line, line[1:]):
+        n = max(1, math.ceil(math.dist(a, b)*SIDE/100/GAP))
+        for i in range(1, n):
+            result.append([u+(v-u)*i/n for u, v in zip(a, b)])
+        result.append(b)
+    return result
+
+
 def improve(task):
     path, seed, steps, goal, margin, paired, *options = task
     center_first = bool(options and options[0])
     cell_first = len(options) > 1 and options[1]
     restart = options[2] if len(options) > 2 else None
+    dense = len(options) > 3 and options[3]
     staged = center_first or cell_first or restart is not None
     state = json.loads(path.read_text(encoding="utf8"))
     row = state["row"]
     char = row["char"]
     tag = f"layout-v2-{seed}-{steps}-{goal}-{margin}-{paired}"
+    if dense:
+        tag += "-dense"
     if center_first:
         tag += "-center"
     if cell_first:
@@ -169,13 +184,22 @@ def improve(task):
                 center = k < 2
                 pairs = k % 3 != 0
                 count = steps if k < 5 else round(steps*8800/6900)
-            proposals = propose(handle, current, variant, count, loss, pairs, center=center, cell=cell)
-            params = dict(char=char, paths=current["paths"], speed=DUEL_SPEED, variant=variant,
+            source = current
+            if dense:
+                source = dict(current, paths=[subdivide(line) for line in current["paths"]])
+            proposals = propose(handle, source, variant, count, loss, pairs, center=center, cell=cell)
+            if all(p == source["paths"] for p in proposals):
+                continue
+            params = dict(char=char, paths=source["paths"], speed=DUEL_SPEED, variant=variant,
                           cells=True, timed=True, budget=True, pointLimit=500,
                           strokeLimit=MAX_DUEL_STROKES, reuseCanvas=True, limit=9,
                           plateau=True, goal=goal/100+.00005, suggestions=proposals,
                           centerFirst=center, worstCellFirst=cell)
             paths = handle.evaluate(j.SEARCH, params)
+            if dense:
+                # Keep unedited strokes byte-for-byte, then replay the actual saved input.
+                paths = [old if edit == expanded else edit for old, expanded, edit in
+                         zip(current["paths"], source["paths"], paths, strict=True)]
             if paths == current["paths"]:
                 continue
             candidate = check(handle, char, paths)
@@ -233,6 +257,8 @@ def main():
     mode.add_argument("--paired", action="store_true", help="Combine edits on separate strokes")
     mode.add_argument("--restart-from", type=Path, metavar="CATALOG",
                       help="Rescore an alternate JSONL catalog and refine its coordinates for up to 14 rounds")
+    parser.add_argument("--dense", action="store_true",
+                        help="Move individual interpolated mouse positions along long segments")
     parser.add_argument("--chars", help="optional subset of the saved results")
     args = parser.parse_args()
     if (min(args.seed, args.steps, args.workers) < 1 or not 0 < args.goal <= 99.95
@@ -256,8 +282,8 @@ def main():
         if state["row"]["score"] < args.goal:
             tasks.append((state["row"]["score"], path))
     work = [(path, args.seed, args.steps, args.goal, args.margin, args.paired, args.center_first,
-             args.worst_cell_first, alternates.get(path.stem))
-            for _, path in sorted(tasks, reverse=not (args.center_first or args.worst_cell_first or alternates))]
+             args.worst_cell_first, alternates.get(path.stem), args.dense)
+            for _, path in sorted(tasks, reverse=not (args.center_first or args.worst_cell_first or alternates or args.dense))]
     if not work:
         return
     with multiprocessing.Pool(args.workers, initializer=init,
