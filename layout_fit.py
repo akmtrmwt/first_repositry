@@ -132,6 +132,16 @@ def subdivide(line):
     return result
 
 
+# Send the nested candidate coordinates in one JSON string. Playwright's
+# general-purpose serializer otherwise wraps each point and scalar separately.
+_SEARCH_JSON = "(render, text) => JSON.stringify((" + j.SEARCH + "\n)(render, JSON.parse(text)))"
+
+
+def rank_candidates(handle, params):
+    payload = json.dumps(params, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return json.loads(handle.evaluate(_SEARCH_JSON, payload))
+
+
 def improve(task):
     path, seed, steps, goal, margin, paired, *options = task
     center_first = bool(options and options[0])
@@ -218,7 +228,7 @@ def improve(task):
                           strokeLimit=MAX_DUEL_STROKES, reuseCanvas=True, limit=9,
                           plateau=True, goal=goal/100+.00005, suggestions=proposals,
                           centerFirst=center, worstCellFirst=cell)
-            paths = handle.evaluate(j.SEARCH, params)
+            paths = rank_candidates(handle, params)
             if dense:
                 # Keep unedited strokes byte-for-byte, then replay the actual saved input.
                 paths = [old if edit == expanded else edit for old, expanded, edit in

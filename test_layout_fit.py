@@ -70,6 +70,25 @@ class PrepareTest(unittest.TestCase):
 @unittest.skipUnless(os.getenv("BIMOJI_LAYOUT") and os.getenv("BIMOJI_CUSTOM"),
                      "requires the compiled layout library and local Windows references")
 class LayoutTest(unittest.TestCase):
+    def test_candidate_transport(self):
+        fit.init(Path(os.environ["BIMOJI_LAYOUT"]), Path(os.environ["BIMOJI_CUSTOM"]))
+        self.addCleanup(fit.j.pw.stop)
+        self.addCleanup(fit.j.browser.close)
+        rows = load(WINDOWS_CATALOG)
+        for char in "口美氏":
+            handle = fit.j.bind(fit.j.render, char, fit.j.models[char])
+            try:
+                row = rows[char]
+                choices = fit.propose(handle, row, 317021, 650, .0018, True)
+                params = dict(char=char, paths=row["paths"], speed=fit.DUEL_SPEED,
+                              variant=317021, cells=True, timed=True, budget=True,
+                              pointLimit=500, strokeLimit=80, reuseCanvas=True, limit=9,
+                              plateau=True, goal=.99805, suggestions=choices)
+                expected = handle.evaluate(fit.j.SEARCH, params)
+                self.assertEqual(fit.rank_candidates(handle, params), expected)
+            finally:
+                handle.dispose()
+
     def test_verified_and_resumable(self):
         fit.init(Path(os.environ["BIMOJI_LAYOUT"]), Path(os.environ["BIMOJI_CUSTOM"]))
         self.addCleanup(fit.j.pw.stop)
