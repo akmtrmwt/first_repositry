@@ -3,9 +3,31 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import layout_fit as fit
 from site_catalog import WINDOWS_CATALOG, load, route_id
+
+
+class PrepareTest(unittest.TestCase):
+    def test_preserve_snapshot_and_existing_candidate(self):
+        rows = {"半": dict(char="半", score=99.73, paths=[], speed=570),
+                "一": dict(char="一", score=99.80, paths=[], speed=570)}
+        with tempfile.TemporaryDirectory() as folder, patch.object(fit, "load", return_value=rows):
+            root = Path(folder)
+            with patch.object(fit, "WINDOWS_CATALOG", root/"live"):
+                fit.WINDOWS_CATALOG.write_text("original")
+                fit.prepare(root, 99.8)
+                self.assertFalse((root/"一.json").exists())
+                dest = root/"半.json"
+                saved = json.loads(dest.read_text(encoding="utf8"))
+                self.assertEqual(saved["input"], route_id(rows["半"]))
+                saved["row"]["score"] = 99.81
+                dest.write_text(json.dumps(saved))
+                fit.WINDOWS_CATALOG.write_text("updated")
+                fit.prepare(root, 99.8)
+                self.assertEqual((root/"base.jsonl").read_text(), "original")
+                self.assertEqual(json.loads(dest.read_text()), saved)
 
 
 @unittest.skipUnless(os.getenv("BIMOJI_LAYOUT") and os.getenv("BIMOJI_CUSTOM"),

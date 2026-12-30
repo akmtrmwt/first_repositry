@@ -4,6 +4,7 @@ import base64
 import ctypes as ct
 import json
 import multiprocessing
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +13,7 @@ import joint_routes as j
 from local_score import blur
 from auto_pass import check
 from optimize_ki import samples
-from site_catalog import DUEL_SPEED, MAX_DUEL_STROKES, load, route_id, validate
+from site_catalog import DUEL_SPEED, MAX_DUEL_STROKES, WINDOWS_CATALOG, load, route_id, validate
 from skeleton import compare_points, features, grid
 
 
@@ -139,9 +140,27 @@ def improve(task):
     return char, row["score"], state["row"]["score"]
 
 
+def prepare(root, goal):
+    """Snapshot the original Windows routes once and resume without resetting scores."""
+    root.mkdir(parents=True, exist_ok=True)
+    snapshot = root/"base.jsonl"
+    if not snapshot.exists():
+        shutil.copyfile(WINDOWS_CATALOG, snapshot)
+    for c, row in load(snapshot).items():
+        dest = root/f"{c}.json"
+        if row["score"] >= goal or dest.exists():
+            continue
+        state = dict(input=route_id(row), before=row["score"], row=row, stages=[])
+        tmp = dest.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")
+        tmp.replace(dest)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True, help="completed fill_routes.py output")
+    parser.add_argument("--prepare", action="store_true",
+                        help="Initialize missing results from the Windows snapshot")
     parser.add_argument("--library", type=Path, required=True)
     parser.add_argument("--custom", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=4)
@@ -157,6 +176,8 @@ def main():
         parser.error("Invalid search parameters")
     if not args.custom.is_file() or not args.library.is_file():
         parser.error("Missing custom reference or layout library")
+    if args.prepare:
+        prepare(args.root, args.goal)
     base = load(args.root/"base.jsonl")
     tasks = []
     for path in args.root.glob("?.json"):
@@ -164,7 +185,8 @@ def main():
         if args.chars and c not in args.chars:
             continue
         state = json.loads(path.read_text(encoding="utf8"))
-        if state["input"] != route_id(base[c]) or state["row"]["char"] != c:
+        if (state["input"] != route_id(base[c]) or state["row"]["char"] != c or
+                state["before"] != base[c]["score"]):
             raise ValueError(f"Wrong route snapshot for {c}")
         if state["row"]["score"] < args.goal:
             tasks.append((state["row"]["score"], path))

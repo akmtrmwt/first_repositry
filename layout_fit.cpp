@@ -190,11 +190,49 @@ struct Agreement {
     vector<vector<Neighbor>> near;
     Agreement(double *source)
         : points(source + 2), count(int(source[0])), previous(source[1]), near(16384) {}
-    vector<double> reverse;
+    struct Sample {
+        int pixel;
+        double distance;
+    };
+    vector<vector<Sample>> candidates;
+    vector<double> baseline, reverse;
+    vector<int> closest;
+    double baseSimilarity = 0, baseGaps = 0;
+    bool recording = false;
     double similarity = 0, gaps = 0;
     void begin() {
+        candidates.resize(count);
+        for (auto &list : candidates)
+            list.clear();
+        closest.assign(count, -1);
+        recording = true;
         reverse.assign(count, 100);
         similarity = gaps = 0;
+    }
+    void save() {
+        recording = false;
+        baseline = reverse;
+        baseSimilarity = similarity;
+        baseGaps = gaps;
+    }
+    // When a stroke moves, only reference points whose nearest sample
+    // disappeared need a new search outside the edited rectangle.
+    void restore(const Box &box) {
+        reverse = baseline;
+        similarity = baseSimilarity;
+        gaps = baseGaps;
+        auto inside = [&](int p) {
+            int x = p & 127, y = p >> 7;
+            return x >= box.x && x <= box.r && y >= box.y && y <= box.b;
+        };
+        for (int i = 0; i < count; i++) {
+            if (closest[i] < 0 || !inside(closest[i]))
+                continue;
+            reverse[i] = 100;
+            for (const auto &s : candidates[i])
+                if (s.distance < reverse[i] && !inside(s.pixel))
+                    reverse[i] = s.distance;
+        }
     }
     double loss(double mass) const {
         double total = 0, other = 0, gap = 0;
@@ -224,7 +262,14 @@ struct Agreement {
             double du = q.u - u, dv = q.v - v;
             const double d = q.spatial + 25 * (du * du + dv * dv);
             best = min(best, d);
-            reverse[q.index] = min(reverse[q.index], d);
+            if (w > 0) {
+                if (recording && d < 100) {
+                    candidates[q.index].push_back({p, d});
+                    if (d < reverse[q.index])
+                        closest[q.index] = p;
+                }
+                reverse[q.index] = min(reverse[q.index], d);
+            }
         }
         similarity += w / (1 + best / 94);
         gaps += w * max(0., (best - 72) / 90);
@@ -316,17 +361,20 @@ extern "C" double fit_candidates(int n, int *lengths, Point *paths, Byte *pixels
     Skeleton sk;
     sk.build(mask);
     Agreement agreement(args + 8 + 16384);
+    const bool trackAgreement = agreement.previous > min(.0039, goal * .85);
     auto layout = [&](const Img &image) {
         Grid g;
-        if (agreement.previous > .0039) {
+        if (trackAgreement) {
             agreement.begin();
             g.agreement = &agreement;
         }
         for (int p = 0; p < 16384; p++)
             if (image[p])
                 g.add(image, p, 1);
-        if (g.agreement)
+        if (g.agreement) {
             g.mismatch = agreement.loss(g.mass);
+            agreement.save();
+        }
         g.agreement = nullptr;
         return g;
     };
@@ -505,6 +553,10 @@ extern "C" double fit_candidates(int n, int *lengths, Point *paths, Byte *pixels
                 next[128 * y + x] = candidate[128 * y + x];
         affected.grow(5);
         Grid g = grid;
+        if (affected.r >= 0 && trackAgreement) {
+            agreement.restore(affected);
+            g.agreement = &agreement;
+        }
         for (int y = affected.y; y <= affected.b; y++)
             for (int x = affected.x; x <= affected.r; x++) {
                 int p = 128 * y + x;
@@ -513,14 +565,9 @@ extern "C" double fit_candidates(int n, int *lengths, Point *paths, Byte *pixels
                 if (next[p])
                     g.add(next, p, 1);
             }
-        if (affected.r >= 0 && agreement.previous > .0039) {
-            // If layout alone is too low, agreement cannot save the move.
-            g.mismatch = 0;
-            if (cost(g, overlap + gain) - smoother > cost(grid, overlap) + .00002 + allowance) {
-                paper = backup;
-                continue;
-            }
-            g = layout(next);
+        if (g.agreement) {
+            g.mismatch = agreement.loss(g.mass);
+            g.agreement = nullptr;
         }
         if (paired) {
             double quality = cost(g, overlap + gain) - smoother;
