@@ -18,13 +18,18 @@ from skeleton import compare_points, features, grid
 
 
 def init(library, custom):
-    global fit, stamps
+    global fit, center_fit, stamps
     j.init(Path("runs/model.woff2"), Path("runs/windows/refs.zip"))
     j.models["氏"] = json.loads(custom.read_text(encoding="utf8"))
-    fit = ct.CDLL(str(library.resolve())).fit_candidates
+    native = ct.CDLL(str(library.resolve()))
+    fit = native.fit_candidates
     fit.restype = ct.c_double
     fit.argtypes = ([ct.c_int] + [ct.c_void_p]*7 +
                     [ct.c_int, ct.c_int, ct.c_double, ct.c_void_p, ct.c_int])
+    center_fit = getattr(native, "fit_center", None)
+    if center_fit is not None:
+        center_fit.restype = fit.restype
+        center_fit.argtypes = fit.argtypes
     # A 32 x 32 atlas of the Chromium brush at fractional pixel positions.
     dots = j.render.evaluate("""() => {
         const c=new OffscreenCanvas(320,320).getContext('2d');
@@ -63,7 +68,7 @@ def area_gradient(ref, image):
     return mix**.94, gradient*(.94*max(mix, .01)**(-.06)/255)
 
 
-def propose(handle, row, seed, steps, goal, paired):
+def propose(handle, row, seed, steps, goal, paired, *, center=False):
     validate(row)
     char = row["char"]
     data = samples(row["paths"], DUEL_SPEED, char=char)
@@ -105,32 +110,54 @@ def propose(handle, row, seed, steps, goal, paired):
     points = np.tile(points, (variants, 1))
     stats = np.zeros(4)
     buffers = (lengths, points, pixels, target, stamps, args, hist)
-    fit(len(lengths), *(z.ctypes.data for z in buffers), seed, steps, goal, stats.ctypes.data, variants)
+    search = center_fit if center else fit
+    if search is None:
+        raise ValueError("Rebuild layout_fit.cpp for --center-first")
+    search(len(lengths), *(z.ctypes.data for z in buffers), seed, steps, goal, stats.ctypes.data, variants)
     return [[line.tolist() for line in np.split(proposal, lengths.cumsum()[:-1])]
             for proposal in np.split(points, variants)]
 
 
 def improve(task):
-    path, seed, steps, goal, margin, paired = task
+    path, seed, steps, goal, margin, paired, *options = task
+    center_first = bool(options and options[0])
     state = json.loads(path.read_text(encoding="utf8"))
     row = state["row"]
     char = row["char"]
     tag = f"layout-v2-{seed}-{steps}-{goal}-{margin}-{paired}"
+    if center_first:
+        tag += "-center"
     if row["score"] >= goal or tag in state["stages"]:
         return char, row["score"], row["score"]
     handle = j.bind(j.render, char, j.models[char])
     try:
         loss = max(0, 1-(goal+margin)/100)
-        proposals = propose(handle, row, seed, steps, loss, paired)
-        params = dict(char=char, paths=row["paths"], speed=DUEL_SPEED, variant=seed,
-                      cells=True, timed=True, budget=True, pointLimit=500,
-                      strokeLimit=MAX_DUEL_STROKES, reuseCanvas=True, limit=9,
-                      plateau=True, goal=goal/100+.00005, suggestions=proposals)
-        paths = handle.evaluate(j.SEARCH, params)
-        if paths != row["paths"]:
+        # Walk a temporary route across a local minimum. Keep the best
+        # verified score separately, including the original input.
+        current = row
+        for k in range(15 if center_first else 1):
+            center = center_first and k < 3
+            variant = seed + 39195*k
+            pairs = k % 3 != 1 if center_first else paired
+            count = max(1, round(steps * 7800/11200)) if center else steps
+            proposals = propose(handle, current, variant, count, loss, pairs, center=center)
+            params = dict(char=char, paths=current["paths"], speed=DUEL_SPEED, variant=variant,
+                          cells=True, timed=True, budget=True, pointLimit=500,
+                          strokeLimit=MAX_DUEL_STROKES, reuseCanvas=True, limit=9,
+                          plateau=True, goal=goal/100+.00005, suggestions=proposals,
+                          centerFirst=center)
+            paths = handle.evaluate(j.SEARCH, params)
+            if paths == current["paths"]:
+                continue
             candidate = check(handle, char, paths)
-            if candidate and candidate["score"] > row["score"]:
+            if candidate is None:
+                continue
+            if candidate["score"] > state["row"]["score"]:
                 state["row"] = candidate
+                if candidate["score"] >= goal:
+                    break
+            if candidate["score"] >= (97.1 if center else current["score"]-.02):
+                current = candidate
     finally:
         handle.dispose()
     state["stages"].append(tag)
@@ -168,7 +195,10 @@ def main():
     parser.add_argument("--steps", type=int, default=11000)
     parser.add_argument("--goal", type=float, default=99.50)
     parser.add_argument("--margin", type=float, default=.035)
-    parser.add_argument("--paired", action="store_true", help="Combine edits on separate strokes")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--center-first", action="store_true",
+                      help="Prioritize centerlines for 3 rounds and recover layout for up to 12")
+    mode.add_argument("--paired", action="store_true", help="Combine edits on separate strokes")
     parser.add_argument("--chars", help="optional subset of the saved results")
     args = parser.parse_args()
     if (min(args.seed, args.steps, args.workers) < 1 or not 0 < args.goal <= 99.95
@@ -190,8 +220,8 @@ def main():
             raise ValueError(f"Wrong route snapshot for {c}")
         if state["row"]["score"] < args.goal:
             tasks.append((state["row"]["score"], path))
-    work = [(path, args.seed, args.steps, args.goal, args.margin, args.paired)
-            for _, path in sorted(tasks, reverse=True)]
+    work = [(path, args.seed, args.steps, args.goal, args.margin, args.paired, args.center_first)
+            for _, path in sorted(tasks, reverse=not args.center_first)]
     if not work:
         return
     with multiprocessing.Pool(args.workers, initializer=init,

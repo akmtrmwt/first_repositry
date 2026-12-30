@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, suggestions=null, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false}) => {
+(render, {char, paths, rounds, suggestions=null, centerFirst=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const rule6 = model.duel_rules===6;
@@ -307,6 +307,8 @@
             return (mix*fill*excess*small*distortion*Math.max(.12,Math.min(1,(ink/.48)**.9)))**.94;
         };
     }
+    // Only rank proposals with this temporary objective, never an inspection.
+    const preferCenter = centerFirst && suggestions && !inspect && !returnScore;
     let areaScore;
     function samples(line) {
         const points=[{x:line[0][0]/100,y:line[0][1]/100}];
@@ -627,12 +629,12 @@
                 +.36*Math.max(0,aspect-.12);
             if (variant>=7 || rule6) {
                 // Agreement and placement can only decrease the layout score.
-                if (reject(1-loss*(1-balance/2), floor)) return {value:0,grid};
+                if (reject(1-loss*(preferCenter ? .052 : 1-balance/2), floor)) return {value:0,grid};
                 disagreement=agreementLoss(target.points,points,result);
                 result.layoutLoss=loss;
                 // When the two losses tie, a strict maximum can block both
                 // edits. Briefly favor their mean before restoring the maximum.
-                loss=Math.max(loss,disagreement)+(plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement)
+                loss=preferCenter ? .052*loss+.948*disagreement : Math.max(loss,disagreement)+(plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement)
                     -balance*Math.abs(loss-disagreement)/2;
             }
             if (original && !anchor) {
@@ -664,7 +666,7 @@
                 if (reject(1-loss,floor)) return {value:0,grid};
                 areaScore ??= rasterScorer();
                 const weight=Math.min(1,(target.length-320)/170);
-                loss+=weight*(.1-loss)*Math.min(.65,5*Math.max(0,.92-areaScore(path,anchor?.path)));
+                loss+=weight*(.1-loss)*Math.min(.65,5*Math.max(0,(preferCenter ? .9197 : .92)-areaScore(path,anchor?.path)));
             }
             const split=extra && Math.min(.14,.035*(extra+persistent),.6*Math.max(0,.45-loss));
             // During a local search approximate ink extents by the fixed-width path.
