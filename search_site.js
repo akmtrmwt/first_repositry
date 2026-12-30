@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false, compact=false, deepCompact=false, scaleSeeds=false}) => {
+(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false, compact=false, deepCompact=false, splitStrokes=false, scaleSeeds=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const rule6 = model.duel_rules===6;
@@ -796,6 +796,40 @@
         return win.lines;
     }
     let best=evaluate(paths);
+    if (splitStrokes) {
+        // Keep the shared endpoint of each pair of new strokes. fits() counts
+        // it twice and charges the additional pen lift against the time limit.
+        const minValue=best.value-.0006;
+        const maxLines=Math.min(strokeLimit,paths.length+22);
+        for (let pass=0;pass<3 && best.lines.length<maxLines;pass++) {
+            const lines=best.lines.slice().sort((a,b)=>sampled(b).length-sampled(a).length);
+            let cuts=0;
+            for (const line of lines) {
+                if (best.lines.length>=maxLines) break;
+                const points=sampled(line).map(q=>[q.x*100,q.y*100]);
+                if (points.length<10) break;
+                const index=best.lines.indexOf(line), mid=points.length>>1;
+                const floor=Math.max(minValue,best.value-.00021);
+                let chosen;
+                for (const d of [0,-1,1,-2,2,-3,3]) {
+                    const k=mid+d;
+                    if (k<3 || k>points.length-4) continue;
+                    const out=best.lines.slice();
+                    out.splice(index,1,points.slice(0,k+1),points.slice(k));
+                    const trial=evaluate(out,floor,best);
+                    if (trial.lines && trial.value>=floor && (!chosen || trial.value>chosen.value))
+                        chosen=trial;
+                    if (chosen && chosen.value>=best.value) break;
+                }
+                if (chosen) {
+                    best=chosen;
+                    cuts++;
+                }
+            }
+            if (!cuts) break;
+        }
+        return best.lines;
+    }
     if (scaleSeeds) {
         // Try small changes relative to the current raster size. Keep only
         // one translation per scale pair, then select distinct widths.

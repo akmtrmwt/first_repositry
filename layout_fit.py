@@ -199,6 +199,7 @@ def improve(task):
     cell_first = len(options) > 1 and options[1]
     restart = options[2] if len(options) > 2 else None
     dense = len(options) > 3 and options[3]
+    split = len(options) > 8 and options[8]
     wide = len(options) > 7 and options[7]
     scale = wide or (len(options) > 6 and options[6])
     deep = len(options) > 5 and options[5]
@@ -208,6 +209,8 @@ def improve(task):
     row = state["row"]
     char = row["char"]
     tag = f"layout-v2-{seed}-{steps}-{goal}-{margin}-{paired}"
+    if split:
+        tag += "-split"
     if scale:
         tag += "-wide-scale" if wide else "-scale"
     if compact:
@@ -241,6 +244,28 @@ def improve(task):
             rounds = 14 if current is not None else 0
             if current is not None and current["score"] > row["score"]:
                 state["row"] = current
+        if split:
+            params = dict(char=char, speed=DUEL_SPEED, variant=seed, cells=True, timed=True,
+                          budget=True, pointLimit=500, strokeLimit=MAX_DUEL_STROKES,
+                          reuseCanvas=True, limit=9, plateau=True, goal=goal/100+.00005)
+            if row["points"] > 460 or row["lines"] > 70:
+                reduced = rank_candidates(handle, dict(params, paths=row["paths"],
+                                                       compact=True, deepCompact=True))
+                trial = check(handle, char, reduced["paths"])
+                if trial and trial["score"] >= row["score"]-.10:
+                    current = trial
+                    if trial["score"] > row["score"]:
+                        state["row"] = trial
+            rounds = 0
+            if state["row"]["score"] < goal:
+                lines = rank_candidates(handle, dict(params, paths=current["paths"], splitStrokes=True))
+                if len(lines) > current["lines"]:
+                    trial = check(handle, char, lines)
+                    if trial and trial["score"] >= row["score"]-.19:
+                        current = trial
+                        rounds = 15
+                        if trial["score"] > state["row"]["score"]:
+                            state["row"] = trial
         if compact:
             reduced = handle.evaluate(j.SEARCH, dict(
                 char=char, paths=row["paths"], speed=DUEL_SPEED, variant=seed, cells=True,
@@ -275,6 +300,11 @@ def improve(task):
                 count = min(steps, 4500) if deep else max(1, round(steps*.625))
                 if k >= 4:
                     count = steps
+            if split:
+                variant = seed + 17327*k
+                center = k < 2
+                pairs = k % 3 != 0
+                count = min(steps, 4700) if center else steps
             source = current
             if dense:
                 source = dict(current, paths=[subdivide(line) for line in current["paths"]])
@@ -303,6 +333,8 @@ def improve(task):
             floor = 97.1 if center else 98.4 if cell else current["score"] - (.01 if cell_first else .02)
             if compact:
                 floor = 97.0 if k < 4 else current["score"] - .015
+            if split:
+                floor = current["score"] - (1 if center else .015)
             if candidate["score"] >= floor:
                 current = candidate
     finally:
@@ -356,6 +388,8 @@ def main():
                       help="Try two nearby raster sizes, then refine each for up to 21 rounds")
     mode.add_argument("--wide-scale", action="store_true",
                       help="Try up to three larger scale changes before refining each route")
+    mode.add_argument("--split-first", action="store_true",
+                      help="Split long strokes into independent sections before refining them")
     mode.add_argument("--restart-from", type=Path, metavar="CATALOG",
                       help="Rescore an alternate JSONL catalog and refine its coordinates for up to 14 rounds")
     parser.add_argument("--dense", action="store_true",
@@ -383,10 +417,10 @@ def main():
         if state["row"]["score"] < args.goal:
             tasks.append((state["row"]["score"], path))
     low_first = (args.center_first or args.worst_cell_first or alternates or args.dense
-                 or args.compact_first or args.deep_compact or args.scale_first or args.wide_scale)
+                 or args.compact_first or args.deep_compact or args.scale_first or args.wide_scale or args.split_first)
     work = [(path, args.seed, args.steps, args.goal, args.margin, args.paired, args.center_first,
              args.worst_cell_first, alternates.get(path.stem), args.dense, args.compact_first,
-             args.deep_compact, args.scale_first, args.wide_scale)
+             args.deep_compact, args.scale_first, args.wide_scale, args.split_first)
             for _, path in sorted(tasks, reverse=not low_first)]
     if not work:
         return

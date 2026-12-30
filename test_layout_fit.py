@@ -47,6 +47,29 @@ class PrepareTest(unittest.TestCase):
                 check.assert_called_once_with(bind.return_value, "貸", seed["paths"])
                 self.assertEqual(propose.call_count, 14 if replay and expected < 99.8 else 0)
 
+    def test_split_keeps_verified_best_and_resumes(self):
+        old = dict(char="旗", paths=[[[3, 3], [40, 3]]], lines=1, points=470, score=99.66)
+        parts = [[[3, 3], [20, 3]], [[20, 3], [40, 3]]]
+        with tempfile.TemporaryDirectory() as folder, patch.object(fit.j, "bind"), \
+                patch.object(fit.j, "render", None, create=True), \
+                patch.object(fit.j, "models", {"旗": {}}, create=True), \
+                patch.object(fit, "rank_candidates") as rank, patch.object(fit, "check") as check, \
+                patch.object(fit, "propose", return_value=[parts]) as propose:
+            path = Path(folder)/"旗.json"
+            task = (path, 577219, 7100, 99.8, .02, False, False, False, None,
+                    False, False, False, False, False, True)
+            for score, rounds in ((None, 0), (99.4, 0), (99.6, 15), (99.82, 0)):
+                path.write_text(json.dumps(dict(row=old, stages=[])), encoding="utf8")
+                propose.reset_mock()
+                rank.side_effect = [{"paths": old["paths"]}, parts]
+                check.side_effect = [dict(old, score=99.67),
+                                     score and dict(old, score=score, paths=parts, lines=2)]
+                expected = max(99.67, score or 0)
+                self.assertEqual(fit.improve(task), ("旗", 99.66, expected))
+                self.assertTrue(rank.call_args.args[1]["splitStrokes"])
+                self.assertEqual(propose.call_count, rounds)
+                self.assertEqual(fit.improve(task), ("旗", expected, expected))
+
     def test_scale_seeds_keep_best_replay(self):
         old = dict(char="美", score=99.64, points=499, paths=[[[2, 2], [8, 8]]])
         with patch.object(fit, "rank_candidates") as rank, patch.object(fit, "check") as check, \
@@ -101,6 +124,9 @@ class LayoutTest(unittest.TestCase):
                               plateau=True, goal=.99805, suggestions=choices)
                 expected = handle.evaluate(fit.j.SEARCH, params)
                 self.assertEqual(fit.rank_candidates(handle, params), expected)
+                if char == "口":
+                    split = dict(params, suggestions=None, splitStrokes=True, strokeLimit=row["lines"])
+                    self.assertEqual(fit.rank_candidates(handle, split), row["paths"])
                 if char in "美口":
                     params.pop("suggestions")
                     params["scaleSeeds"] = "wide" if char == "口" else True
