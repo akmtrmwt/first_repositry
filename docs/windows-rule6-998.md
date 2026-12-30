@@ -55,3 +55,14 @@ python layout_fit.py --root runs/next998 --custom runs/inv990/custom.json --libr
 ```bash
 python layout_fit.py --root runs/next998 --custom runs/inv990/custom.json --library runs/varied.so --goal 99.80 --margin .022 --seed 240998 --steps 7800 --worst-cell-first --chars 貧協
 ```
+
+## 過去の経路からの再探索
+
+現在の経路で調整が止まった文字には、別の初期経路を試せる。`--restart-from` には全1,068字を含む経路一覧を指定する。過去の経路からは座標だけを使い、現在の速度とお手本で再採点する。9秒、500入力、80画のいずれかを超える経路は使わない。最初の2回は中心線を優先し、その後は通常の評価で最大12回調整する。保存済みの得点を超えた経路だけを採用する。同じ条件でも初期経路のIDが変われば再探索する。
+
+次の例では99.80点への探索を開始した時点の一覧を使う。現在の対戦用経路は `--prepare` で別途保存する。
+
+```bash
+git show 9fd21c6:profiles/site-windows.jsonl > runs/previous.jsonl
+python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/varied.so --goal 99.80 --margin .018 --seed 420027 --steps 6900 --restart-from runs/previous.jsonl --chars 在貸協
+```

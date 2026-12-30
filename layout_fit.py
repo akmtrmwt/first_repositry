@@ -124,7 +124,8 @@ def improve(task):
     path, seed, steps, goal, margin, paired, *options = task
     center_first = bool(options and options[0])
     cell_first = len(options) > 1 and options[1]
-    staged = center_first or cell_first
+    restart = options[2] if len(options) > 2 else None
+    staged = center_first or cell_first or restart is not None
     state = json.loads(path.read_text(encoding="utf8"))
     row = state["row"]
     char = row["char"]
@@ -133,6 +134,10 @@ def improve(task):
         tag += "-center"
     if cell_first:
         tag += "-worst-cell"
+    if restart is not None:
+        if restart["char"] != char:
+            raise ValueError(f"Wrong restart character for {char}")
+        tag += f"-restart-{route_id(restart)}"
     if row["score"] >= goal or tag in state["stages"]:
         return char, row["score"], row["score"]
     handle = j.bind(j.render, char, j.models[char])
@@ -141,7 +146,17 @@ def improve(task):
         # Walk a temporary route across a local minimum. Keep the best
         # verified score separately, including the original input.
         current = row
-        for k in range(15 if center_first else 12 if cell_first else 1):
+        rounds = 15 if center_first else 12 if cell_first else 1
+        if restart is not None:
+            # Only reuse coordinates. Scores, speeds and counts may be from
+            # another rule or another platform.
+            current = check(handle, char, restart["paths"])
+            rounds = 14 if current is not None else 0
+            if current is not None and current["score"] > row["score"]:
+                state["row"] = current
+        for k in range(rounds):
+            if state["row"]["score"] >= goal:
+                break
             center = center_first and k < 3
             cell = cell_first and k < 3
             variant = seed + (19493 if cell_first else 39195)*k
@@ -149,6 +164,11 @@ def improve(task):
             count = max(1, round(steps * 7800/11200)) if center else steps
             if cell:
                 count = max(1, round(steps * 9600/7800))
+            if restart is not None:
+                variant = seed + 31511*k
+                center = k < 2
+                pairs = k % 3 != 0
+                count = steps if k < 5 else round(steps*8800/6900)
             proposals = propose(handle, current, variant, count, loss, pairs, center=center, cell=cell)
             params = dict(char=char, paths=current["paths"], speed=DUEL_SPEED, variant=variant,
                           cells=True, timed=True, budget=True, pointLimit=500,
@@ -211,6 +231,8 @@ def main():
     mode.add_argument("--worst-cell-first", action="store_true",
                       help="Prioritize the worst grid cell for 3 rounds, then restore overall layout")
     mode.add_argument("--paired", action="store_true", help="Combine edits on separate strokes")
+    mode.add_argument("--restart-from", type=Path, metavar="CATALOG",
+                      help="Rescore an alternate JSONL catalog and refine its coordinates for up to 14 rounds")
     parser.add_argument("--chars", help="optional subset of the saved results")
     args = parser.parse_args()
     if (min(args.seed, args.steps, args.workers) < 1 or not 0 < args.goal <= 99.95
@@ -221,6 +243,7 @@ def main():
     if args.prepare:
         prepare(args.root, args.goal)
     base = load(args.root/"base.jsonl")
+    alternates = load(args.restart_from) if args.restart_from else {}
     tasks = []
     for path in args.root.glob("?.json"):
         c = path.stem
@@ -232,8 +255,9 @@ def main():
             raise ValueError(f"Wrong route snapshot for {c}")
         if state["row"]["score"] < args.goal:
             tasks.append((state["row"]["score"], path))
-    work = [(path, args.seed, args.steps, args.goal, args.margin, args.paired, args.center_first, args.worst_cell_first)
-            for _, path in sorted(tasks, reverse=not (args.center_first or args.worst_cell_first))]
+    work = [(path, args.seed, args.steps, args.goal, args.margin, args.paired, args.center_first,
+             args.worst_cell_first, alternates.get(path.stem))
+            for _, path in sorted(tasks, reverse=not (args.center_first or args.worst_cell_first or alternates))]
     if not work:
         return
     with multiprocessing.Pool(args.workers, initializer=init,

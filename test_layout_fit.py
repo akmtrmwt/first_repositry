@@ -10,6 +10,30 @@ from site_catalog import WINDOWS_CATALOG, load, route_id
 
 
 class PrepareTest(unittest.TestCase):
+    def test_restart_rescores_and_retains_best(self):
+        old = dict(char="貸", paths=[[[3, 3], [8, 8]]], score=99.53, speed=570)
+        seed = dict(old, paths=[[[5, 5], [9, 9]]], score=99.95)
+        with tempfile.TemporaryDirectory() as folder, patch.object(fit.j, "bind") as bind, \
+                patch.object(fit.j, "render", None, create=True), \
+                patch.object(fit.j, "models", {"貸": {}}, create=True), \
+                patch.object(fit, "check") as check, patch.object(fit, "propose") as propose:
+            path = Path(folder)/"貸.json"
+            task = path, 123, 6900, 99.8, 0, False, False, False, seed
+            for replay in (None, dict(seed, score=99.28), dict(seed, score=99.81)):
+                check.reset_mock()
+                propose.reset_mock()
+                path.write_text(json.dumps(dict(row=old, stages=[])), encoding="utf8")
+                check.return_value = replay
+                bind.return_value.evaluate.return_value = seed["paths"]
+                expected = max(old["score"], replay["score"] if replay else 0)
+                self.assertEqual(fit.improve(task), ("貸", old["score"], expected))
+                saved = path.read_bytes()
+                self.assertEqual(json.loads(saved)["row"]["score"], expected)
+                self.assertEqual(fit.improve(task), ("貸", expected, expected))
+                self.assertEqual(path.read_bytes(), saved)
+                check.assert_called_once_with(bind.return_value, "貸", seed["paths"])
+                self.assertEqual(propose.call_count, 14 if replay and expected < 99.8 else 0)
+
     def test_preserve_snapshot_and_existing_candidate(self):
         rows = {"半": dict(char="半", score=99.73, paths=[], speed=570),
                 "一": dict(char="一", score=99.80, paths=[], speed=570)}
