@@ -149,7 +149,7 @@ def rank_candidates(handle, params):
     return json.loads(handle.evaluate(_SEARCH_JSON, payload))
 
 
-def refine_scale(handle, row, seed, steps, goal, loss, dense=False, *, wide=False):
+def refine_scale(handle, row, seed, steps, goal, loss, dense=False, *, wide=False, affine=False):
     """Restart from alternative raster sizes and retain only replayed improvements."""
     char = row["char"]
     best = source = row
@@ -166,7 +166,8 @@ def refine_scale(handle, row, seed, steps, goal, loss, dense=False, *, wide=Fals
             source = trial
     if best["score"] >= goal:
         return best
-    seeds = rank_candidates(handle, dict(params, paths=source["paths"], scaleSeeds="wide" if wide else True))
+    mode = "affine" if affine else "wide" if wide else True
+    seeds = rank_candidates(handle, dict(params, paths=source["paths"], scaleSeeds=mode))
     for lines in seeds:
         current = check(handle, char, lines)
         if not current or current["score"] < 96.6:
@@ -208,7 +209,8 @@ def improve(task):
     dense = len(options) > 3 and options[3]
     split = len(options) > 8 and options[8]
     wide = len(options) > 7 and options[7]
-    scale = wide or (len(options) > 6 and options[6])
+    affine = len(options) > 9 and options[9]
+    scale = affine or wide or (len(options) > 6 and options[6])
     deep = len(options) > 5 and options[5]
     compact = deep or (len(options) > 4 and options[4])
     staged = center_first or cell_first or restart is not None or compact
@@ -219,7 +221,7 @@ def improve(task):
     if split:
         tag += "-split"
     if scale:
-        tag += "-wide-scale" if wide else "-scale"
+        tag += "-affine" if affine else "-wide-scale" if wide else "-scale"
     if compact:
         tag += "-deep-compact" if deep else "-compact"
     if dense:
@@ -242,7 +244,8 @@ def improve(task):
         current = row
         rounds = 15 if center_first else 12 if cell_first else 1
         if scale:
-            state["row"] = refine_scale(handle, row, seed, steps, goal, loss, dense, wide=wide)
+            state["row"] = refine_scale(handle, row, seed, steps, goal, loss, dense,
+                                        wide=wide, affine=affine)
             rounds = 0
         if restart is not None:
             # Only reuse coordinates. Scores, speeds and counts may be from
@@ -395,6 +398,8 @@ def main():
                       help="Try two nearby raster sizes, then refine each for up to 21 rounds")
     mode.add_argument("--wide-scale", action="store_true",
                       help="Try up to three larger scale changes before refining each route")
+    mode.add_argument("--affine-first", action="store_true",
+                      help="Sample 340 scale, translation and shear combinations and refine up to two")
     mode.add_argument("--split-first", action="store_true",
                       help="Split long strokes into independent sections before refining them")
     mode.add_argument("--restart-from", type=Path, metavar="CATALOG",
@@ -424,10 +429,11 @@ def main():
         if state["row"]["score"] < args.goal:
             tasks.append((state["row"]["score"], path))
     low_first = (args.center_first or args.worst_cell_first or alternates or args.dense
-                 or args.compact_first or args.deep_compact or args.scale_first or args.wide_scale or args.split_first)
+                 or args.compact_first or args.deep_compact or args.scale_first or args.wide_scale
+                 or args.split_first or args.affine_first)
     work = [(path, args.seed, args.steps, args.goal, args.margin, args.paired, args.center_first,
              args.worst_cell_first, alternates.get(path.stem), args.dense, args.compact_first,
-             args.deep_compact, args.scale_first, args.wide_scale, args.split_first)
+             args.deep_compact, args.scale_first, args.wide_scale, args.split_first, args.affine_first)
             for _, path in sorted(tasks, reverse=not low_first)]
     if not work:
         return

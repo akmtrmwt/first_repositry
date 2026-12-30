@@ -140,6 +140,18 @@ python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.j
 python layout_fit.py --prepare --root runs/wide-trial --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .020 --seed 326913 --steps 7200 --wide-scale --chars 口今
 ```
 
+## 大きさ・位置・傾きを同時に調整する
+
+`--affine-first` は縦横の倍率、平行移動、縦横のせん断を組み合わせる。ハルトン列を使い、6つのパラメータの範囲から340通りを選ぶ。`--seed` で列の開始位置を変えられる。描画範囲の長辺に対して±1.2画素と±4.2画素の範囲を交互に調べる。
+
+中心線のずれ、配置の誤差、総合点の減点をそれぞれ1、0.22、0.11の重みで足し、最も小さい候補を選ぶ。倍率の調整幅が最初の候補から1.1画素分を超えて離れていれば、もう1候補を選ぶ。各候補を最大21回調整し、通常のルール6の再採点で元の点数を超えた経路だけを採用する。
+
+試験では `e8b3c11` の「飲」が99.72点から99.74点に改善した。「今」「仏」はどちらも99.73点のままだった。すでに改善後の経路を使っている場合は、その経路からの再探索になる。
+
+```bash
+python layout_fit.py --prepare --root runs/affine-trial --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .015 --seed 984173 --steps 7050 --affine-first --dense --chars 飲今仏
+```
+
 ## オフラインでの再採点と一覧照合
 
 `python audit_windows.py` は全1,068字の対戦用経路を読み、`docs/windows-scores.csv` の文字順、経路ID、予測点、推定時間を確認する。Windowsのお手本と「氏」の個別データを使い、ローカルのChromiumで再描画する。再計算した得点、速度、時間、画数、入力数が保存値と異なる場合や、実行中に対象経路が更新された場合は失敗する。実対戦やサイトへの接続は不要。

@@ -830,6 +830,39 @@
         }
         return best.lines;
     }
+    if (scaleSeeds==="affine") {
+        // Halton coordinates cover scale, aspect, translation and shear together.
+        function radicalInverse(n, base) {
+            let value=0, weight=1;
+            while (n>0) {
+                weight/=base;
+                value+=(n%base)*weight;
+                n=Math.floor(n/base);
+            }
+            return value;
+        }
+        const span=Math.max(...best.path.bounds);
+        const candidates=[];
+        for (let i=0;i<340;i++) {
+            const n=i+1+variant%32749;
+            const delta=(radicalInverse(n,2)*2-1)*(i%2 ? 1.2 : 4.2);
+            const sx=1+delta/span, sy=sx+(radicalInverse(n,3)-.5)*.010;
+            const dx=(radicalInverse(n,5)-.5)*.48, dy=(radicalInverse(n,7)-.5)*.48;
+            const shx=(radicalInverse(n,11)-.5)*.005, shy=(radicalInverse(n,13)-.5)*.005;
+            const lines=paths.map(line=>line.map(([x,y])=>[
+                50+sx*(x-50)+dx+shx*(y-50), 50+sy*(y-50)+dy+shy*(x-50)
+            ]));
+            if (!lines.every(validEdit)) continue;
+            const t=evaluate(lines);
+            if (!t.lines || !Number.isFinite(t.layoutLoss+t.disagreement) ||
+                t.value<.970 || t.disagreement>.0068) continue;
+            candidates.push({delta,lines,cost:t.disagreement+.22*t.layoutLoss+.11*(1-t.value)});
+        }
+        candidates.sort((a,b)=>a.cost-b.cost);
+        if (!candidates.length) return [];
+        const first=candidates[0], second=candidates.find(p=>Math.abs(p.delta-first.delta)>1.1);
+        return second ? [first.lines,second.lines] : [first.lines];
+    }
     if (scaleSeeds) {
         // Try small changes relative to the current raster size. Keep only
         // one translation per scale pair, then select distinct widths.
