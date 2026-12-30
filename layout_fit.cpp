@@ -135,42 +135,36 @@ struct Skeleton {
                         a[p + 128] << 4 | a[p + 127] << 5 | a[p - 1] << 6 | a[p - 129] << 7];
     }
     Box update(Img &m, Box box) {
-        Img temp{};
+        Img temp;
         for (int j = 0; j < (int)masks.size() - 1; j++) {
-            box.grow(1);
-            Box halo = box;
-            halo.grow(1);
-            for (int y = halo.y; y <= halo.b; y++)
-                memcpy(&temp[y * 128 + halo.x], &masks[j][y * 128 + halo.x], halo.r - halo.x + 1);
-            for (int y = box.y; y <= box.b; y++)
-                for (int x = box.x; x <= box.r; x++) {
-                    int p = y * 128 + x;
-                    temp[p] = m[p];
+            // Only the previous difference box is live in m. Fill the two
+            // surrounding rings directly from the matching baseline pass.
+            Box active = box;
+            active.grow(1);
+            Box halo{active.x - 1, active.y - 1, active.r + 1, active.b + 1};
+            for (int y = halo.y; y <= halo.b; y++) {
+                int row = 128 * y;
+                const Byte *base = masks[j].data() + row;
+                Byte *dst = temp.data() + row;
+                if (y < box.y || y > box.b) {
+                    memcpy(dst + halo.x, base + halo.x, halo.r - halo.x + 1);
+                } else {
+                    memcpy(dst + halo.x, base + halo.x, box.x - halo.x);
+                    memcpy(dst + box.x, m.data() + row + box.x, box.r - box.x + 1);
+                    memcpy(dst + box.r + 1, base + box.r + 1, halo.r - box.r);
                 }
-            // Keep the unchanged border at this pass, including its neighbors.
-            for (int y = box.y; y <= box.b; y++)
-                for (int x = box.x; x <= box.r; x++) {
+            }
+            Box next;
+            for (int y = active.y; y <= active.b; y++)
+                for (int x = active.x; x <= active.r; x++) {
                     int p = y * 128 + x;
                     m[p] = temp[p] && !erase(temp, p, j & 1);
-                }
-            Box next;
-            for (int y = box.y; y <= box.b; y++)
-                for (int x = box.x; x <= box.r; x++) {
-                    int p = y * 128 + x;
                     if (m[p] != masks[j + 1][p])
                         next.add(x, y);
                 }
             if (next.r < 0)
                 return next;
             box = next;
-            if (j + 2 < (int)masks.size()) {
-                Box rim = box;
-                rim.grow(1);
-                for (int y = rim.y; y <= rim.b; y++)
-                    for (int x = rim.x; x <= rim.r; x++)
-                        if (x < box.x || x > box.r || y < box.y || y > box.b)
-                            m[128 * y + x] = masks[j + 1][128 * y + x];
-            }
         }
         return box;
     }
