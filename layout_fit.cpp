@@ -305,18 +305,21 @@ struct Grid {
                 v[k + 2] += t;
             }
     }
-    double loss(const double *target) const {
-        double s = 0;
+    double loss(const double *target, bool focusCell = false) const {
+        double s = 0, worst = 0;
         for (int i = 0; i < 48; i += 3) {
             double u = v[i] / mass - target[i], w = v[i + 1] / mass - target[i + 1];
-            s += .28 * fabs(v[i + 2] / mass - target[i + 2]) + .31 * sqrt(u * u + w * w);
+            double cell = .28 * fabs(v[i + 2] / mass - target[i + 2]) + .31 * sqrt(u * u + w * w);
+            s += cell;
+            if (focusCell)
+                worst = max(worst, cell);
         }
-        return s;
+        return s + 4 * worst;
     }
 };
 static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
                                  Byte *stamps, double *args, double *target, int seed, int steps,
-                                 double goal, double *out, int variants, bool centerFirst) {
+                                 double goal, double *out, int variants, bool centerFirst, bool focusCell = false) {
     const bool paired = variants > 1;
 #ifdef BIMOJI_VARY_STROKES
     constexpr bool varied = true;
@@ -418,12 +421,12 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
     // The final replay recomputes them from scratch.
     double overlap = args[6], weight = args[7];
     auto cost = [&](const Grid &g, double match) {
-        double loss = g.loss(target);
+        double loss = g.loss(target, focusCell);
         // A temporary search objective. The final replay uses the ordinary score.
         if (centerFirst && trackAgreement)
             loss = .052 * loss + .948 * g.mismatch;
         else
-            loss = max(loss, g.mismatch) + .04 * min(loss, g.mismatch);
+            loss = max(loss, g.mismatch) + (focusCell ? .32 : .04) * min(loss, g.mismatch);
         return loss + weight * max(0., .1 - loss) * min(.65, 5 * max(0., overlapGoal - match));
     };
     auto wobble = [](double rev, int count) { return 2 * max(0., rev / max(12, count) - .007); };
@@ -571,7 +574,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                     gain -= (centerFirst ? 3e-10 : 7e-10) * (v - u) * (v + u - 2 * pixels[p]);
                     area += fabs(v - ref[p]) - fabs(clamp(u, 0., 255.) - ref[p]);
                 }
-        if (!valid || area > (centerFirst ? 3100 : varied ? 1200 : 650) ||
+        if (!valid || area > (centerFirst ? 3100 : focusCell ? 2500 : varied ? 1200 : 650) ||
             (change.r < 0 && smoother <= 0 && (gain <= 0 || overlap >= overlapGoal))) {
             paper = backup;
             continue;
@@ -762,4 +765,10 @@ extern "C" double fit_center(int n, int *lengths, Point *paths, Byte *pixels, By
                             double goal, double *out, int variants) {
     return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
                     goal, out, variants, true);
+}
+extern "C" double fit_worst_cell(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
+                            Byte *stamps, double *args, double *target, int seed, int steps,
+                            double goal, double *out, int variants) {
+    return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
+                    goal, out, variants, false, true);
 }

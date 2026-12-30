@@ -45,3 +45,13 @@ python layout_fit.py --root runs/next998 --custom runs/inv990/custom.json --libr
 ```bash
 python layout_fit.py --root runs/next998 --custom runs/inv990/custom.json --library runs/varied.so --goal 99.80 --margin .024 --seed 740315 --steps 11200 --center-first --chars 報授教
 ```
+
+## ずれが集中する区画の優先調整
+
+`--worst-cell-first` は配置の減点が一部の区画に集中する文字向けの追加探索。最初の3回は、16区画の線量と向きの誤差の合計に、その時点で最大の区画の誤差を4倍して加える。位置を固定しないので、調整中に最大の区画が変わると新たな区画に重点が移る。その後は通常の評価に戻し、最大9回、全体の誤差を減らす。重み付けは候補の順位付けだけに使い、保存する経路はルール6で再採点する。
+
+「貧」では、変更前に配置の減点0.494点のうち0.262点が1区画に集中していた。区画を優先する段階でいったん総合点が下がったが、通常の評価に戻してから99.50点を99.54点に改善できた。
+
+```bash
+python layout_fit.py --root runs/next998 --custom runs/inv990/custom.json --library runs/varied.so --goal 99.80 --margin .022 --seed 240998 --steps 7800 --worst-cell-first --chars 貧協
+```

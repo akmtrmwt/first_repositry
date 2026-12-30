@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, suggestions=null, centerFirst=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false}) => {
+(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const rule6 = model.duel_rules===6;
@@ -308,7 +308,9 @@
         };
     }
     // Only rank proposals with this temporary objective, never an inspection.
-    const preferCenter = centerFirst && suggestions && !inspect && !returnScore;
+    const ranking = suggestions && !inspect && !returnScore;
+    const preferCenter = centerFirst && ranking;
+    const preferCell = worstCellFirst && ranking;
     let areaScore;
     function samples(line) {
         const points=[{x:line[0][0]/100,y:line[0][1]/100}];
@@ -613,9 +615,14 @@
         let {parts,length,grid,bars,counts,persistent,points,active,original}=result;
         let disagreement=0;
         let loss=.8*Math.max(0,Math.abs(Math.log(length/target.length))-.11);
-        for (let i=0;i<48;i+=3)
-            loss+=.28*Math.abs(grid[i+2]-target.grid[i+2])+
+        let worst=0;
+        for (let i=0;i<48;i+=3) {
+            const cell=.28*Math.abs(grid[i+2]-target.grid[i+2])+
                 .31*Math.hypot(grid[i]-target.grid[i],grid[i+1]-target.grid[i+1]);
+            loss+=cell;
+            if (preferCell) worst=Math.max(worst,cell);
+        }
+        loss+=4*worst;
         let extra=Math.max(0,parts.length-target.parts.length);
         if (timed) {
             let change=0, total=0;
@@ -634,7 +641,7 @@
                 result.layoutLoss=loss;
                 // When the two losses tie, a strict maximum can block both
                 // edits. Briefly favor their mean before restoring the maximum.
-                loss=preferCenter ? .052*loss+.948*disagreement : Math.max(loss,disagreement)+(plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement)
+                loss=preferCenter ? .052*loss+.948*disagreement : Math.max(loss,disagreement)+(preferCell ? .32 : plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement)
                     -balance*Math.abs(loss-disagreement)/2;
             }
             if (original && !anchor) {
