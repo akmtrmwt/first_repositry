@@ -122,6 +122,18 @@ python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.j
 python layout_fit.py --prepare --root runs/parts-trial --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .020 --seed 577219 --steps 7100 --split-first --chars 旗臓
 ```
 
+### 分割した線の端の重なりを調整する
+
+`--split-overlap` は分割点の手前と奥の入力を結ぶ区間で、前の線の終点と次の線の始点を独立に動かす。区間に隙間を残す、同じ点を共有する、一部を重ねるという組み合わせを最大7通り試す。ペンの太さがあるため、座標上の隙間がそのまま描画の途切れになるとは限らない。
+
+9入力以上の線を対象に最大4巡、追加は18画まで。分割候補を680回以上評価したら、新たな線の分割には進まない。予測点の低下は1回につき0.027点、全体で0.085点まで許容する。分割後の調整と最終採用条件は `--split-first` と同じで、追加のペン上げも含めて80画・500入力・推定9秒以内で再採点する。
+
+大きさ・位置・傾きを調整した後の経路で試すと、「次」は99.78点から99.80点、「飲」は99.74点から99.77点、「印」は99.77点から99.78点になった。「今」「仏」では改善しなかった。以下は「飲」「印」の試験条件で、出発点は `c6c29ab` の経路。
+
+```bash
+python layout_fit.py --prepare --root runs/overlap-trial --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .015 --seed 976421 --steps 7950 --workers 1 --split-overlap --dense --chars 飲印
+```
+
 ## 大きさと位置を変えて再探索する
 
 `--scale-first` は、描画を128×128画素に正規化したときに残るずれを減らすため、文字全体の大きさと位置を少しずつ変えてから各筆画を動かす。460入力を超えるときは先に間引きを試す。間引きで入力数が減り、再採点での低下が0.13点未満なら、そこから探索を始める。

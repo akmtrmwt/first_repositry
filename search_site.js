@@ -797,28 +797,40 @@
     }
     let best=evaluate(paths);
     if (splitStrokes) {
-        // Keep the shared endpoint of each pair of new strokes. fits() counts
-        // it twice and charges the additional pen lift against the time limit.
-        const minValue=best.value-.0006;
-        const maxLines=Math.min(strokeLimit,paths.length+22);
-        for (let pass=0;pass<3 && best.lines.length<maxLines;pass++) {
+        // Standard splits share one endpoint. In overlap mode we can move the
+        // two ends independently along the interval between mouse samples.
+        const overlap=splitStrokes==="overlap";
+        const offsets=overlap ? [0,-2,2,-1,1,-4,4] : [0,-1,1,-2,2,-3,3];
+        const ends=overlap ? [[0,1],[.25,.75],[.5,.5],[.75,.25],[1,0],[.7,1],[0,.3]] : [[0,0]];
+        const minValue=best.value-(overlap ? .00085 : .0006);
+        const maxLines=Math.min(strokeLimit,paths.length+(overlap ? 18 : 22));
+        let attempts=0;
+        for (let pass=0;pass<(overlap ? 4 : 3) && best.lines.length<maxLines;pass++) {
             const lines=best.lines.slice().sort((a,b)=>sampled(b).length-sampled(a).length);
             let cuts=0;
             for (const line of lines) {
-                if (best.lines.length>=maxLines) break;
+                if (best.lines.length>=maxLines || (overlap && attempts>=680)) break;
                 const points=sampled(line).map(q=>[q.x*100,q.y*100]);
-                if (points.length<10) break;
+                if (points.length<(overlap ? 9 : 10)) break;
                 const index=best.lines.indexOf(line), mid=points.length>>1;
-                const floor=Math.max(minValue,best.value-.00021);
+                const floor=Math.max(minValue,best.value-(overlap ? .00027 : .00021));
                 let chosen;
-                for (const d of [0,-1,1,-2,2,-3,3]) {
+                for (const d of offsets) {
                     const k=mid+d;
                     if (k<3 || k>points.length-4) continue;
-                    const out=best.lines.slice();
-                    out.splice(index,1,points.slice(0,k+1),points.slice(k));
-                    const trial=evaluate(out,floor,best);
-                    if (trial.lines && trial.value>=floor && (!chosen || trial.value>chosen.value))
-                        chosen=trial;
+                    const interpolate=t=>points[k].map((x,i)=>x+t*(points[k+1][i]-x));
+                    for (const [end,start] of ends) {
+                        const left=points.slice(0,k+1), right=points.slice(k+1);
+                        if (end>0) left.push(interpolate(end));
+                        if (start<1) right.unshift(start===0 ? points[k] : interpolate(start));
+                        const out=best.lines.slice();
+                        out.splice(index,1,left,right);
+                        attempts++;
+                        const trial=evaluate(out,floor,best);
+                        if (trial.lines && trial.value>=floor && (!chosen || trial.value>chosen.value))
+                            chosen=trial;
+                        if (chosen && chosen.value>=best.value) break;
+                    }
                     if (chosen && chosen.value>=best.value) break;
                 }
                 if (chosen) {

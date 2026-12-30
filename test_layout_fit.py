@@ -69,6 +69,15 @@ class PrepareTest(unittest.TestCase):
                 self.assertTrue(rank.call_args.args[1]["splitStrokes"])
                 self.assertEqual(propose.call_count, rounds)
                 self.assertEqual(fit.improve(task), ("旗", expected, expected))
+            # The overlap search must not be skipped after an ordinary split.
+            path.write_text(json.dumps(dict(row=old, stages=[])), encoding="utf8")
+            rank.side_effect = [{"paths": old["paths"]}, parts] * 2
+            check.side_effect = [old, None, old, dict(old, score=99.81, paths=parts, lines=2)]
+            self.assertEqual(fit.improve(task), ("旗", 99.66, 99.66))
+            overlap = (*task[:-1], "overlap")
+            self.assertEqual(fit.improve(overlap), ("旗", 99.66, 99.81))
+            self.assertEqual(rank.call_args.args[1]["splitStrokes"], "overlap")
+            self.assertEqual(fit.improve(overlap), ("旗", 99.81, 99.81))
 
     def test_scale_seeds_keep_best_replay(self):
         old = dict(char="美", score=99.64, points=499, paths=[[[2, 2], [8, 8]]])
@@ -136,6 +145,12 @@ class LayoutTest(unittest.TestCase):
                 if char == "口":
                     split = dict(params, suggestions=None, splitStrokes=True, strokeLimit=row["lines"])
                     self.assertEqual(fit.rank_candidates(handle, split), row["paths"])
+                    split["splitStrokes"] = "overlap"
+                    self.assertEqual(fit.rank_candidates(handle, split), row["paths"])
+                    split["strokeLimit"] = min(80, row["lines"] + 2)
+                    lines = fit.rank_candidates(handle, split)
+                    self.assertLessEqual(len(lines), split["strokeLimit"])
+                    self.assertIsNotNone(fit.check(handle, char, lines))
                 if char in "美口飲":
                     params.pop("suggestions")
                     params["scaleSeeds"] = {"口": "wide", "美": True, "飲": "affine"}[char]

@@ -219,7 +219,7 @@ def improve(task):
     char = row["char"]
     tag = f"layout-v2-{seed}-{steps}-{goal}-{margin}-{paired}"
     if split:
-        tag += "-split"
+        tag += "-split-overlap" if split == "overlap" else "-split"
     if scale:
         tag += "-affine" if affine else "-wide-scale" if wide else "-scale"
     if compact:
@@ -268,7 +268,7 @@ def improve(task):
                         state["row"] = trial
             rounds = 0
             if state["row"]["score"] < goal:
-                lines = rank_candidates(handle, dict(params, paths=current["paths"], splitStrokes=True))
+                lines = rank_candidates(handle, dict(params, paths=current["paths"], splitStrokes=split))
                 if len(lines) > current["lines"]:
                     trial = check(handle, char, lines)
                     if trial and trial["score"] >= row["score"]-.19:
@@ -402,6 +402,8 @@ def main():
                       help="Sample 340 scale, translation and shear combinations and refine up to two")
     mode.add_argument("--split-first", action="store_true",
                       help="Split long strokes into independent sections before refining them")
+    mode.add_argument("--split-overlap", dest="split_first", action="store_const", const="overlap",
+                      help="Try gaps and overlaps between the two ends of a split stroke")
     mode.add_argument("--restart-from", type=Path, metavar="CATALOG",
                       help="Rescore an alternate JSONL catalog and refine its coordinates for up to 14 rounds")
     parser.add_argument("--dense", action="store_true",
