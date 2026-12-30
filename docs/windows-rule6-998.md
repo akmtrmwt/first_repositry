@@ -76,3 +76,14 @@ python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.j
 ```bash
 python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/varied.so --goal 99.80 --margin .014 --seed 875192 --steps 10900 --dense --paired --chars 村美貸
 ```
+
+## 中心線のずれから調整する筆画を選ぶ
+
+`BIMOJI_FOCUS_ERRORS` を有効にすると、各探索の開始時に、お手本の中心線上の各点と、位置や向きが最も近い出力側の点を対応づける。正規化時に使った拡大率と原点から出力側の点を描画座標に戻し、近くの筆画から制御点を1つずつ選ぶ。位置や向きの誤差が大きく、制御点までの距離が短いほど、選ばれる確率が高くなる。
+
+候補がある場合も4回に1回は従来の探索を残す。残りは上記の確率で制御点を選び、そのうち約3分の2ではお手本に向かう移動も試す。候補の採用は他の方式と同じルール6の再採点で決める。
+
+```bash
+g++ -O3 -std=c++17 -march=native -DBIMOJI_VARY_STROKES -DBIMOJI_FOCUS_ERRORS -shared -fPIC layout_fit.cpp -o runs/focus.so
+python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .020 --seed 712895 --steps 7200 --center-first --chars 在授協
+```

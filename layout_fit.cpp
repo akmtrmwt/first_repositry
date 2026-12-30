@@ -432,6 +432,46 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
         double gain, smooth, quality;
         Box region;
     };
+#ifdef BIMOJI_FOCUS_ERRORS
+    // Project the initial centerline errors back to drawing coordinates.
+    // Keep one nearby control per stroke so dense lines do not dominate.
+    struct Pull {
+        int line, point;
+        Point shift;
+    };
+    vector<Pull> pulls;
+    vector<double> weights;
+    if (trackAgreement) {
+        Point origin{args[2] + args[4] * .5, args[3] + args[5] * .5};
+        for (int h = 0; h < agreement.count; ++h) {
+            const double error = agreement.baseline[h];
+            const int p = agreement.closest[h];
+            if (error < .4 || p < 0)
+                continue;
+            const double *refPoint = agreement.points + 5 * h;
+            Point dest{64 + refPoint[0] / sx, 64 + refPoint[1] / sy};
+            Point current{double(p & 127), double(p >> 7)};
+            Point shift = (dest - current) * (scale / 2.56);
+            Point xy = (origin + (current - Point{63.5, 63.5}) * scale) * (1. / 2.56);
+            for (int line = 0; line < n; ++line) {
+                int k = -1;
+                double best = 5;
+                for (int j = 0; j < lengths[line]; ++j) {
+                    double d = (routes[line][j] - xy).norm();
+                    if (d < best) {
+                        best = d;
+                        k = j;
+                    }
+                }
+                if (k < 0)
+                    continue;
+                pulls.push_back({line, k, shift});
+                weights.push_back(refPoint[4] * min(40., error) / (1 + best * best));
+            }
+        }
+    }
+    discrete_distribution<int> choose(weights.begin(), weights.end());
+#endif
     vector<Response> pool;
     vector<int> bends;
     auto winner = routes;
@@ -450,11 +490,24 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                 i = bends[rng() % bends.size()];
         }
         int j = rng() % lengths[i];
+#ifdef BIMOJI_FOCUS_ERRORS
+        // Reserve every fourth attempt for the ordinary search.
+        const Pull *pull = nullptr;
+        if (!pulls.empty() && step % 4 != 0) {
+            pull = &pulls[choose(rng)];
+            i = pull->line;
+            j = pull->point;
+        }
+#endif
         Line trial = routes[i];
         double a = 6.2831853 * randf();
         double r = varied ? .015 + randf() * randf() * (step % 3 == 0 ? 3.2 : .75)
                           : .08 + randf() * randf() * .88;
         Point offset{cos(a) * r, sin(a) * r};
+#ifdef BIMOJI_FOCUS_ERRORS
+        if (pull && step % 3 != 0 && pull->shift.norm() > .05)
+            offset = offset * .48 + pull->shift * (.08 + randf() * .9);
+#endif
         trial[j] = trial[j] + offset;
         if (varied && step % 5 == 2 && lengths[i] >= 3) {
             // Resample the middle point close to the chord of a bend.
