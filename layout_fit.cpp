@@ -318,6 +318,13 @@ extern "C" double fit_candidates(int n, int *lengths, Point *paths, Byte *pixels
                                  Byte *stamps, double *args, double *target, int seed, int steps,
                                  double goal, double *out, int variants) {
     const bool paired = variants > 1;
+#ifdef BIMOJI_VARY_STROKES
+    constexpr bool varied = true;
+#else
+    constexpr bool varied = false;
+#endif
+    constexpr double overlapGoal = varied ? .92003 : .9203;
+    constexpr double pairLimit = varied ? .00125 : .00092;
     for (int i = 0; i < 256; i++) {
         int degree = __builtin_popcount(i), trans = __builtin_popcount(i & ~((i >> 1) | (i << 7)));
         bool ok = degree >= 2 && degree <= 6 && trans == 1;
@@ -413,7 +420,7 @@ extern "C" double fit_candidates(int n, int *lengths, Point *paths, Byte *pixels
     auto cost = [&](const Grid &g, double match) {
         double loss = g.loss(target);
         loss = max(loss, g.mismatch) + .04 * min(loss, g.mismatch);
-        return loss + weight * max(0., .1 - loss) * min(.65, 5 * max(0., .9203 - match));
+        return loss + weight * max(0., .1 - loss) * min(.65, 5 * max(0., overlapGoal - match));
     };
     auto wobble = [](double rev, int count) { return 2 * max(0., rev / max(12, count) - .007); };
     struct Response {
@@ -430,7 +437,7 @@ extern "C" double fit_candidates(int n, int *lengths, Point *paths, Byte *pixels
     for (int step = 0; step < steps && cost(grid, overlap) + wobble(reversal, turns) > goal;
          step++) {
         double t = max(0., 1. - 1.35 * step / steps);
-        double allowance = paired ? .00092 : -.000063 * t * t * log(1 - randf());
+        double allowance = paired ? pairLimit : -(varied ? .000035 : .000063) * t * t * log(1 - randf());
         int i = owners[rng() % pos];
         if (wobble(reversal, turns) > 0 && step % 2 == 0) {
             if (bends.empty())
@@ -442,10 +449,22 @@ extern "C" double fit_candidates(int n, int *lengths, Point *paths, Byte *pixels
         }
         int j = rng() % lengths[i];
         Line trial = routes[i];
-        double a = 6.2831853 * randf(), r = .08 + randf() * randf() * .88;
+        double a = 6.2831853 * randf();
+        double r = varied ? .015 + randf() * randf() * (step % 3 == 0 ? 3.2 : .75)
+                          : .08 + randf() * randf() * .88;
         Point offset{cos(a) * r, sin(a) * r};
         trial[j] = trial[j] + offset;
-        if (paired && step % 4 == 3) {
+        if (varied && step % 5 == 2 && lengths[i] >= 3) {
+            // Resample the middle point close to the chord of a bend.
+            int k = clamp(j, 1, lengths[i] - 2);
+            Point chord = routes[i][k + 1] - routes[i][k - 1];
+            trial[k] = routes[i][k - 1] + chord * randf() + offset * .32;
+        } else if (varied && step % 5 == 1) {
+            // Adjust curvature while limiting the drift of the stroke.
+            for (int k = max(0, j - 1); k <= min(j + 1, lengths[i] - 1); k++)
+                if (k != j)
+                    trial[k] = trial[k] - offset * (.12 + .8 * randf());
+        } else if ((paired || varied) && step % 4 == 3) {
             // Probe a small rotation or parallel shift across a span.
             const int radius = 1 + rng() % 4;
             for (int k = max(0, j - radius); k <= min(j + radius, lengths[i] - 1); k++) {
@@ -457,6 +476,19 @@ extern "C" double fit_candidates(int n, int *lengths, Point *paths, Byte *pixels
             for (int k = max(0, j - 1); k <= min(j + 1, lengths[i] - 1); k++)
                 if (k != j)
                     trial[k] = trial[k] + offset * .6;
+        }
+        if (varied && step % 5 == 0) {
+            if (step % 10 == 0) {
+                // Translate the entire stroke, preserving sample intervals.
+                for (int k = 0; k < lengths[i]; k++)
+                    trial[k] = routes[i][k] + offset;
+            } else if (lengths[i] >= 3) {
+                int k = clamp(j, 1, lengths[i] - 2);
+                Point chord = routes[i][k + 1] - routes[i][k - 1];
+                trial[k] = routes[i][k - 1] + chord * (.5 + randf() * .4);
+                trial[k - 1] = routes[i][k - 1] + offset * .33;
+                trial[k + 1] = routes[i][k + 1] - offset * .33;
+            }
         }
         if (any_of(trial.begin(), trial.end(),
                    [](Point q) { return q.x < 2 || q.y < 2 || q.x > 98 || q.y > 98; }))
@@ -535,14 +567,14 @@ extern "C" double fit_candidates(int n, int *lengths, Point *paths, Byte *pixels
                     gain -= 7e-10 * (v - u) * (v + u - 2 * pixels[p]);
                     area += fabs(v - ref[p]) - fabs(clamp(u, 0., 255.) - ref[p]);
                 }
-        if (!valid || area > 650 ||
-            (change.r < 0 && smoother <= 0 && (gain <= 0 || overlap >= .9203))) {
+        if (!valid || area > (varied ? 1200 : 650) ||
+            (change.r < 0 && smoother <= 0 && (gain <= 0 || overlap >= overlapGoal))) {
             paper = backup;
             continue;
         }
         Img candidate = m;
         Box affected = change.r < 0 ? change : sk.update(candidate, change);
-        if (affected.r < 0 && smoother <= 0 && (gain <= 0 || overlap >= .9203)) {
+        if (affected.r < 0 && smoother <= 0 && (gain <= 0 || overlap >= overlapGoal)) {
             paper = backup;
             continue;
         }
@@ -571,7 +603,7 @@ extern "C" double fit_candidates(int n, int *lengths, Point *paths, Byte *pixels
         }
         if (paired) {
             double quality = cost(g, overlap + gain) - smoother;
-            if (quality < minimum + .00092) {
+            if (quality < minimum + pairLimit) {
                 bool dup = false;
                 for (auto &x : pool)
                     if (x.stroke == i && fabs(x.quality - quality) < 1e-7) {

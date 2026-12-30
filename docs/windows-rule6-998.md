@@ -24,3 +24,14 @@ python layout_fit.py --root runs/next998 --custom runs/inv990/custom.json --libr
 python floor_checkpoint.py --root runs/next998 --goal 99.80 --local
 python audit_timing.py --catalog profiles/site-windows.jsonl --routes-csv runs/next998/timing.tmp && mv runs/next998/timing.tmp docs/windows-timing.csv
 ```
+
+## 曲がり角と筆画全体の移動
+
+通常版で伸びにくい文字は、別の共有ライブラリで追加探索できる。筆画全体を平行移動したり、曲がり角を隣の2点を結ぶ線に近づけたり、前後の点を逆方向に動かしたりする。中心線を変えずにインクの重なりだけを増やす候補は、重なりの評価が0.92003に達したら打ち切る。いずれも候補生成だけの変更で、採用時の採点器は共通。
+
+```bash
+g++ -O3 -std=c++17 -march=native -DBIMOJI_VARY_STROKES -shared -fPIC layout_fit.cpp -o runs/varied.so
+python layout_fit.py --root runs/next998 --custom runs/inv990/custom.json --library runs/varied.so --goal 99.80 --margin .015 --seed 527188 --steps 8300 --paired
+```
+
+`354044b` までに、通常版での4回の探索に加え、99.75点以上99.80点未満の172字にこの追加探索を試した。144字が改善し、49字が目標に達した。開始時からの合計では全1,068字中116字が99.80点以上、平均は99.688点だった。
