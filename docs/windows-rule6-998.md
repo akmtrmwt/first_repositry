@@ -99,3 +99,14 @@ python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.j
 ```bash
 python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .020 --seed 831217 --steps 7200 --compact-first --chars 協樹仮
 ```
+
+## オフラインでの再採点と一覧照合
+
+`python audit_windows.py` は全1,068字の対戦用経路を読み、`docs/windows-scores.csv` の文字順、経路ID、予測点、推定時間を確認する。Windowsのお手本と「氏」の個別データを使い、ローカルのChromiumで再描画する。再計算した得点、速度、時間、画数、入力数が保存値と異なる場合や、実行中に対象経路が更新された場合は失敗する。実対戦やサイトへの接続は不要。
+
+目標は既定で99.80点。未達の文字がある場合は集計を表示し、終了コード1を返す。`--chars` で指定した場合、再描画と目標判定はその文字だけに限定する。得点一覧は常に全件照合する。
+
+```bash
+python audit_windows.py --chars 氏教武磁貧協樹仮在授村貸械宙性 --goal 99.50
+python audit_windows.py --goal 99.80
+```
