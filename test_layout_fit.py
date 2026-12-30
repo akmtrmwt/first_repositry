@@ -117,6 +117,14 @@ class LayoutTest(unittest.TestCase):
             handle = fit.j.bind(fit.j.render, char, fit.j.models[char])
             try:
                 row = rows[char]
+                data = fit.samples(row["paths"], fit.DUEL_SPEED, char=char)
+                expected_path = handle.evaluate("""(render, data) => {
+                    for (const line of data.strokes) for (const p of line) p.width=.029;
+                    const z=render({...data, pathOnly:true}).path;
+                    z.pixels=btoa(String.fromCharCode(...z.pixels));
+                    return z;
+                }""", data)
+                self.assertEqual(fit.render_path(handle, data), expected_path)
                 choices = fit.propose(handle, row, 317021, 650, .0018, True)
                 params = dict(char=char, paths=row["paths"], speed=fit.DUEL_SPEED,
                               variant=317021, cells=True, timed=True, budget=True,

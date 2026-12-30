@@ -71,16 +71,23 @@ def area_gradient(ref, image):
     return mix**.94, gradient*(.94*max(mix, .01)**(-.06)/255)
 
 
-def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False):
-    validate(row)
-    char = row["char"]
-    data = samples(row["paths"], DUEL_SPEED, char=char)
-    out = handle.evaluate("""(render,data)=>{
+def render_path(handle, data):
+    """Transfer the mouse samples as one JSON value, like rank_candidates."""
+    payload = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return handle.evaluate("""(render,text)=>{
+        const data=JSON.parse(text);
         for(const line of data.strokes) for(const p of line) p.width=.029;
         const z=render({...data,pathOnly:true}).path;
         z.pixels=btoa(String.fromCharCode(...z.pixels));
         return z;
-    }""", data)
+    }""", payload)
+
+
+def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False):
+    validate(row)
+    char = row["char"]
+    data = samples(row["paths"], DUEL_SPEED, char=char)
+    out = render_path(handle, data)
     ref = j.models[char]
     a, b = np.array(ref["bounds"]), np.array(out["bounds"])
     stretch = np.clip(np.maximum(.14, a/a.max())/np.maximum(.14, b/b.max()), 1/1.28, 1.28)
