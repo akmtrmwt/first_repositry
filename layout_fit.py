@@ -138,14 +138,15 @@ def improve(task):
     cell_first = len(options) > 1 and options[1]
     restart = options[2] if len(options) > 2 else None
     dense = len(options) > 3 and options[3]
-    compact = len(options) > 4 and options[4]
+    deep = len(options) > 5 and options[5]
+    compact = deep or (len(options) > 4 and options[4])
     staged = center_first or cell_first or restart is not None or compact
     state = json.loads(path.read_text(encoding="utf8"))
     row = state["row"]
     char = row["char"]
     tag = f"layout-v2-{seed}-{steps}-{goal}-{margin}-{paired}"
     if compact:
-        tag += "-compact"
+        tag += "-deep-compact" if deep else "-compact"
     if dense:
         tag += "-dense"
     if center_first:
@@ -176,13 +177,13 @@ def improve(task):
             reduced = handle.evaluate(j.SEARCH, dict(
                 char=char, paths=row["paths"], speed=DUEL_SPEED, variant=seed, cells=True,
                 timed=True, budget=True, pointLimit=500, strokeLimit=MAX_DUEL_STROKES,
-                reuseCanvas=True, limit=9, plateau=True, compact=True))
+                reuseCanvas=True, limit=9, plateau=True, compact=True, deepCompact=deep))
             trial = check(handle, char, reduced["paths"])
-            if trial and trial["score"] >= row["score"] - .07:
+            if trial and trial["score"] >= row["score"] - (.075 if deep else .07):
                 current = trial
                 if trial["score"] > row["score"]:
                     state["row"] = trial
-            rounds = 18
+            rounds = 21 if deep else 18
         for k in range(rounds):
             if state["row"]["score"] >= goal:
                 break
@@ -203,7 +204,9 @@ def improve(task):
                 center = k < 4 and not reduced["cell"]
                 cell = k < 4 and reduced["cell"]
                 pairs = k % 3 != 1 and not (k == 0 and center)
-                count = max(1, round(steps*.625)) if k < 4 else steps
+                count = min(steps, 4500) if deep else max(1, round(steps*.625))
+                if k >= 4:
+                    count = steps
             source = current
             if dense:
                 source = dict(current, paths=[subdivide(line) for line in current["paths"]])
@@ -279,6 +282,8 @@ def main():
     mode.add_argument("--paired", action="store_true", help="Combine edits on separate strokes")
     mode.add_argument("--compact-first", action="store_true",
                       help="Free mouse samples, then refine the centerline or worst cell before recovery")
+    mode.add_argument("--deep-compact", action="store_true",
+                      help="Allow more pruning before up to 21 refinement rounds")
     mode.add_argument("--restart-from", type=Path, metavar="CATALOG",
                       help="Rescore an alternate JSONL catalog and refine its coordinates for up to 14 rounds")
     parser.add_argument("--dense", action="store_true",
@@ -306,8 +311,8 @@ def main():
         if state["row"]["score"] < args.goal:
             tasks.append((state["row"]["score"], path))
     work = [(path, args.seed, args.steps, args.goal, args.margin, args.paired, args.center_first,
-             args.worst_cell_first, alternates.get(path.stem), args.dense, args.compact_first)
-            for _, path in sorted(tasks, reverse=not (args.center_first or args.worst_cell_first or alternates or args.dense or args.compact_first))]
+             args.worst_cell_first, alternates.get(path.stem), args.dense, args.compact_first, args.deep_compact)
+            for _, path in sorted(tasks, reverse=not (args.center_first or args.worst_cell_first or alternates or args.dense or args.compact_first or args.deep_compact))]
     if not work:
         return
     with multiprocessing.Pool(args.workers, initializer=init,

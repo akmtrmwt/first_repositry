@@ -76,13 +76,13 @@ class LayoutTest(unittest.TestCase):
         self.addCleanup(fit.j.browser.close)
         rows = load(WINDOWS_CATALOG)
         with tempfile.TemporaryDirectory() as folder:
-            for char in "氏候報貧村協":
+            for char in "氏候報貧村協朝":
                 row = rows[char]
                 path = Path(folder)/f"{char}.json"
                 path.write_text(json.dumps(dict(input=route_id(row), before=row["score"],
                                                 row=row, stages=[])), encoding="utf8")
                 task = (path, 716000, 500, 99.95, 0, char in "候村", char == "報",
-                        char == "貧", None, char == "村", char == "協")
+                        char == "貧", None, char == "村", char == "協", char == "朝")
                 _, before, after = fit.improve(task)
                 self.assertGreaterEqual(after, before)
                 saved = path.read_bytes()

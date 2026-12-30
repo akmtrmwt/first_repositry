@@ -100,6 +100,16 @@ python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.j
 python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .020 --seed 831217 --steps 7200 --compact-first --chars 協樹仮
 ```
 
+## 間引きの許容幅を広げる
+
+`--deep-compact` は元の経路から短い筆画を除くときに最大0.055点、入力点を減らすときに累計最大0.068点まで、探索中の推定点の低下を許容する。間引き後の経路を再採点し、元の経路から0.075点を超えて下がる場合は元の経路から探索する。最初の4回は中心線または誤差の大きい区画を優先し、残り最大17回で全体を調整する。元の得点を超える経路だけを保存する。
+
+試験時の「朝」は499入力から一度418入力に減らし、8回の調整で99.61点から99.80点に到達した。「教」は間引き後も500入力のままで、追加の調整で99.60点から99.62点に伸びた。開始経路によって結果は変わる。
+
+```bash
+python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .020 --seed 856321 --steps 7100 --deep-compact --chars 教型朝
+```
+
 ## オフラインでの再採点と一覧照合
 
 `python audit_windows.py` は全1,068字の対戦用経路を読み、`docs/windows-scores.csv` の文字順、経路ID、予測点、推定時間を確認する。Windowsのお手本と「氏」の個別データを使い、ローカルのChromiumで再描画する。再計算した得点、速度、時間、画数、入力数が保存値と異なる場合や、実行中に対象経路が更新された場合は失敗する。実対戦やサイトへの接続は不要。

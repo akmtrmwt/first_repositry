@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false, compact=false}) => {
+(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false, compact=false, deepCompact=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const rule6 = model.duel_rules===6;
@@ -799,12 +799,14 @@
     if (compact) {
         // Limit the cumulative loss against the original, even after many removals.
         const entry=best.value;
+        const strokeFloor=entry-(deepCompact ? .00055 : .00025);
+        const pointFloor=entry-(deepCompact ? .00068 : .00036);
         for (let i=best.lines.length-1;i>=0 && best.lines.length>1;i--) {
             if (best.lines[i].length>4) continue;
             const lines=best.lines.slice();
             lines.splice(i,1);
-            const trial=evaluate(lines,entry-.00025,best);
-            if (trial.value>=entry-.00025 && trial.lines) best=trial;
+            const trial=evaluate(lines,strokeFloor,best);
+            if (trial.value>=strokeFloor && trial.lines) best=trial;
         }
         for (let i=best.lines.length-1;i>=0;i--) {
             let line=best.lines[i];
@@ -814,8 +816,8 @@
                 if (!validEdit(shorter) || sampled(shorter).length>=sampled(line).length) continue;
                 const lines=best.lines.slice();
                 lines[i]=shorter;
-                const trial=evaluate(lines,entry-.00036,best);
-                if (trial.value>=entry-.00036 && trial.lines) {
+                const trial=evaluate(lines,pointFloor,best);
+                if (trial.value>=pointFloor && trial.lines) {
                     best=trial;
                     line=shorter;
                 }
