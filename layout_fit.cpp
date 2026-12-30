@@ -365,6 +365,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
     };
     compose();
     base = paper;
+    Tile accepted = paper;
     Img mask{};
     for (int i = 0; i < 16384; i++)
         mask[i] = pixels[i] >= 115;
@@ -526,7 +527,14 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
             region.add(int(((k ? box.r : box.x) - args[2] - args[4] * .5) / scale + 64),
                        int(((k ? box.b : box.y) - args[3] - args[5] * .5) / scale + 64));
         region.grow(2);
-        auto backup = paper;
+        // Only this rectangle is recomposited. Keep the working raster and
+        // last accepted raster in sync without copying the full canvas twice.
+        auto copyBox = [&](Tile &dst, const Tile &src) {
+            for (int y = box.y; y <= box.b; y++) {
+                const int begin = y * 256 + box.x;
+                memcpy(&dst[begin], &src[begin], box.r - box.x + 1);
+            }
+        };
         for (int y = box.y; y <= box.b; y++)
             memset(&paper[y * 256 + box.x], 0, box.r - box.x + 1);
         for (int k = 0; k < n; k++) {
@@ -547,7 +555,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                     y < args[3] + args[5] - 1)
                     continue;
                 int p = y * 256 + x;
-                if ((backup[p] > 20) != (paper[p] > 20))
+                if ((accepted[p] > 20) != (paper[p] > 20))
                     valid = false;
             }
         Img m = mask;
@@ -560,11 +568,13 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                     if (k < 0 || k >= 65536 - 257)
                         continue;
                     double difference = delta(p);
+                    if (paired && difference == 0)
+                        continue;
                     double v = clamp(pixels[p] + difference, 0., 255.);
                     m[p] = v >= 114.5;
                     if (m[p] != mask[p])
                         change.add(x, y);
-                    auto dif = [&](int t) { return int(backup[t]) - int(base[t]); };
+                    auto dif = [&](int t) { return int(accepted[t]) - int(base[t]); };
                     double u = pixels[p] +
                                (1 - fy[y]) * ((1 - fx[x]) * dif(k) + fx[x] * dif(k + 1)) +
                                fy[y] * ((1 - fx[x]) * dif(k + 256) + fx[x] * dif(k + 257));
@@ -576,13 +586,13 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                 }
         if (!valid || area > (centerFirst ? 3100 : focusCell ? 2500 : varied ? 1200 : 650) ||
             (change.r < 0 && smoother <= 0 && (gain <= 0 || overlap >= overlapGoal))) {
-            paper = backup;
+            copyBox(paper, accepted);
             continue;
         }
         Img candidate = m;
         Box affected = change.r < 0 ? change : sk.update(candidate, change);
         if (affected.r < 0 && smoother <= 0 && (gain <= 0 || overlap >= overlapGoal)) {
-            paper = backup;
+            copyBox(paper, accepted);
             continue;
         }
         auto &prev = sk.masks.back();
@@ -621,13 +631,14 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                     pool.push_back(
                         {i, alt.points - old.points, trial, g, gain, smoother, quality, affected});
             }
-            paper = backup;
+            copyBox(paper, accepted);
 
             continue;
         }
         if (cost(g, overlap + gain) - smoother + area * .000000018 + 1e-6 <
                 cost(grid, overlap) + allowance &&
             cost(g, overlap + gain) + wobble(newReversal, newTurns) < minimum + .00035) {
+            copyBox(accepted, paper);
             bends.clear();
             turns = newTurns;
             reversal = newReversal;
@@ -648,7 +659,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
             }
             count++;
         } else
-            paper = backup;
+            copyBox(paper, accepted);
     }
     // Pair separated edits using their measured changes in the 48 grid
     // values. Remove used edits before proposing the next combination.
