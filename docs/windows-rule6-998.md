@@ -87,3 +87,15 @@ python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.j
 g++ -O3 -std=c++17 -march=native -DBIMOJI_VARY_STROKES -DBIMOJI_FOCUS_ERRORS -shared -fPIC layout_fit.cpp -o runs/focus.so
 python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .020 --seed 712895 --steps 7200 --center-first --chars 在授協
 ```
+
+## 入力に余裕を作ってから再調整する
+
+`--compact-first` は、短い筆画や制御点を一つずつ省いた描画を評価する。短い筆画を省く段階では開始時からの低下を簡易採点で0.025点以内、点を省く段階では同じく0.036点以内に抑える。点を省いても補間後の入力が減らない場合は見送る。整理後にルール6で再採点し、制限を超えた場合や0.07点を超えて低下した場合は元の座標から探索する。
+
+最初の4回は、配置の減点が中心線の減点を0.065点より大きく上回るときは最もずれた区画を、それ以外では中心線を優先する。残りの最大14回で総合点を調整する。元の得点を超える経路だけを保存する。
+
+「協」の試行では、499入力の99.56点から400入力の99.52点に整理した後、482入力で99.78点まで改善した。上の `runs/focus.so` を使う場合の実行例を示す。
+
+```bash
+python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .020 --seed 831217 --steps 7200 --compact-first --chars 協樹仮
+```

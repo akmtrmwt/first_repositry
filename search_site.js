@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false}) => {
+(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false, compact=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const rule6 = model.duel_rules===6;
@@ -796,6 +796,33 @@
         return win.lines;
     }
     let best=evaluate(paths);
+    if (compact) {
+        // Limit the cumulative loss against the original, even after many removals.
+        const entry=best.value;
+        for (let i=best.lines.length-1;i>=0 && best.lines.length>1;i--) {
+            if (best.lines[i].length>4) continue;
+            const lines=best.lines.slice();
+            lines.splice(i,1);
+            const trial=evaluate(lines,entry-.00025,best);
+            if (trial.value>=entry-.00025 && trial.lines) best=trial;
+        }
+        for (let i=best.lines.length-1;i>=0;i--) {
+            let line=best.lines[i];
+            for (let k=line.length-1;k>=0 && line.length>2;k--) {
+                const shorter=line.slice();
+                shorter.splice(k,1);
+                if (!validEdit(shorter) || sampled(shorter).length>=sampled(line).length) continue;
+                const lines=best.lines.slice();
+                lines[i]=shorter;
+                const trial=evaluate(lines,entry-.00036,best);
+                if (trial.value>=entry-.00036 && trial.lines) {
+                    best=trial;
+                    line=shorter;
+                }
+            }
+        }
+        return {paths:best.lines, cell:best.layoutLoss>best.disagreement+.00065};
+    }
     // Native proposals use a discretized brush. Recheck the complete change
     // and then each changed stroke, keeping the best combination.
     if (suggestions) {
