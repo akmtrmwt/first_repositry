@@ -142,12 +142,64 @@ def rank_candidates(handle, params):
     return json.loads(handle.evaluate(_SEARCH_JSON, payload))
 
 
+def refine_scale(handle, row, seed, steps, goal, loss, dense=False):
+    """Restart from two nearby raster sizes and retain only replayed improvements."""
+    char = row["char"]
+    best = source = row
+    params = dict(char=char, speed=DUEL_SPEED, variant=seed, cells=True, timed=True,
+                  budget=True, pointLimit=500, strokeLimit=MAX_DUEL_STROKES,
+                  reuseCanvas=True, limit=9, plateau=True, goal=goal/100+.00005)
+    if source["points"] > 460:
+        reduced = rank_candidates(handle, dict(params, paths=source["paths"],
+                                               compact=True, deepCompact=True))
+        trial = check(handle, char, reduced["paths"])
+        if trial and trial["score"] > best["score"]:
+            best = trial
+        if trial and trial["score"] > row["score"]-.13 and trial["points"] < row["points"]:
+            source = trial
+    if best["score"] >= goal:
+        return best
+    seeds = rank_candidates(handle, dict(params, paths=source["paths"], scaleSeeds=True))
+    for lines in seeds:
+        current = check(handle, char, lines)
+        if not current or current["score"] < 96.6:
+            continue
+        if current["score"] > best["score"]:
+            best = current
+        if dense:
+            expanded = check(handle, char, [subdivide(line) for line in current["paths"]])
+            if expanded and expanded["score"] >= current["score"]-.01:
+                current = expanded
+                if current["score"] > best["score"]:
+                    best = current
+        for k in range(21):
+            if best["score"] >= goal:
+                return best
+            if (k >= 8 and current["score"] < 99.25) or (k >= 12 and current["score"] < 99.44):
+                break
+            variant = seed + 17327*k
+            choices = propose(handle, current, variant, steps, loss, k % 3 != 0, center=k < 2)
+            if all(p == current["paths"] for p in choices):
+                continue
+            paths = rank_candidates(handle, dict(params, paths=current["paths"],
+                                                variant=variant, suggestions=choices, centerFirst=k < 2))
+            if paths == current["paths"]:
+                continue
+            trial = check(handle, char, paths)
+            if trial and (k < 2 or trial["score"] >= current["score"]-.015):
+                current = trial
+                if current["score"] > best["score"]:
+                    best = current
+    return best
+
+
 def improve(task):
     path, seed, steps, goal, margin, paired, *options = task
     center_first = bool(options and options[0])
     cell_first = len(options) > 1 and options[1]
     restart = options[2] if len(options) > 2 else None
     dense = len(options) > 3 and options[3]
+    scale = len(options) > 6 and options[6]
     deep = len(options) > 5 and options[5]
     compact = deep or (len(options) > 4 and options[4])
     staged = center_first or cell_first or restart is not None or compact
@@ -155,6 +207,8 @@ def improve(task):
     row = state["row"]
     char = row["char"]
     tag = f"layout-v2-{seed}-{steps}-{goal}-{margin}-{paired}"
+    if scale:
+        tag += "-scale"
     if compact:
         tag += "-deep-compact" if deep else "-compact"
     if dense:
@@ -176,6 +230,9 @@ def improve(task):
         # verified score separately, including the original input.
         current = row
         rounds = 15 if center_first else 12 if cell_first else 1
+        if scale:
+            state["row"] = refine_scale(handle, row, seed, steps, goal, loss, dense)
+            rounds = 0
         if restart is not None:
             # Only reuse coordinates. Scores, speeds and counts may be from
             # another rule or another platform.
@@ -294,6 +351,8 @@ def main():
                       help="Free mouse samples, then refine the centerline or worst cell before recovery")
     mode.add_argument("--deep-compact", action="store_true",
                       help="Allow more pruning before up to 21 refinement rounds")
+    mode.add_argument("--scale-first", action="store_true",
+                      help="Try two nearby raster sizes, then refine each for up to 21 rounds")
     mode.add_argument("--restart-from", type=Path, metavar="CATALOG",
                       help="Rescore an alternate JSONL catalog and refine its coordinates for up to 14 rounds")
     parser.add_argument("--dense", action="store_true",
@@ -320,9 +379,11 @@ def main():
             raise ValueError(f"Wrong route snapshot for {c}")
         if state["row"]["score"] < args.goal:
             tasks.append((state["row"]["score"], path))
+    low_first = (args.center_first or args.worst_cell_first or alternates or args.dense
+                 or args.compact_first or args.deep_compact or args.scale_first)
     work = [(path, args.seed, args.steps, args.goal, args.margin, args.paired, args.center_first,
-             args.worst_cell_first, alternates.get(path.stem), args.dense, args.compact_first, args.deep_compact)
-            for _, path in sorted(tasks, reverse=not (args.center_first or args.worst_cell_first or alternates or args.dense or args.compact_first or args.deep_compact))]
+             args.worst_cell_first, alternates.get(path.stem), args.dense, args.compact_first,
+             args.deep_compact, args.scale_first) for _, path in sorted(tasks, reverse=not low_first)]
     if not work:
         return
     with multiprocessing.Pool(args.workers, initializer=init,

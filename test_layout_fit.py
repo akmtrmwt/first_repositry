@@ -47,6 +47,21 @@ class PrepareTest(unittest.TestCase):
                 check.assert_called_once_with(bind.return_value, "貸", seed["paths"])
                 self.assertEqual(propose.call_count, 14 if replay and expected < 99.8 else 0)
 
+    def test_scale_seeds_keep_best_replay(self):
+        old = dict(char="美", score=99.64, points=499, paths=[[[2, 2], [8, 8]]])
+        with patch.object(fit, "rank_candidates") as rank, patch.object(fit, "check") as check, \
+                patch.object(fit, "propose") as propose:
+            for final in (99.60, 99.81):
+                rank.side_effect = [{"paths": ["trim"]}, [["bad"], ["good"]]]
+                check.side_effect = [dict(old, score=99.57, points=375, paths=["trim"]),
+                                     None, dict(old, score=final, paths=["good"])]
+                propose.return_value = [["good"]]
+                result = fit.refine_scale(None, old, 2171, 100, 99.8, .0018)
+                self.assertEqual(result["score"], max(old["score"], final))
+                self.assertEqual(rank.call_args.args[1]["paths"], ["trim"])
+                self.assertTrue(rank.call_args.args[1]["scaleSeeds"])
+                self.assertEqual(result["paths"], ["good"] if final > old["score"] else old["paths"])
+
     def test_preserve_snapshot_and_existing_candidate(self):
         rows = {"半": dict(char="半", score=99.73, paths=[], speed=570),
                 "一": dict(char="一", score=99.80, paths=[], speed=570)}
@@ -86,6 +101,14 @@ class LayoutTest(unittest.TestCase):
                               plateau=True, goal=.99805, suggestions=choices)
                 expected = handle.evaluate(fit.j.SEARCH, params)
                 self.assertEqual(fit.rank_candidates(handle, params), expected)
+                if char == "美":
+                    params.pop("suggestions")
+                    params["scaleSeeds"] = True
+                    seeds = fit.rank_candidates(handle, params)
+                    self.assertIn(len(seeds), (1, 2))
+                    for lines in seeds:
+                        self.assertEqual(len(lines), row["lines"])
+                        self.assertIsNotNone(fit.check(handle, char, lines))
             finally:
                 handle.dispose()
 

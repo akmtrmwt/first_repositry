@@ -110,6 +110,18 @@ python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.j
 python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .020 --seed 856321 --steps 7100 --deep-compact --chars 教型朝
 ```
 
+## 大きさと位置を変えて再探索する
+
+`--scale-first` は、描画を128×128画素に正規化したときに残るずれを減らすため、文字全体の大きさと位置を少しずつ変えてから各筆画を動かす。460入力を超えるときは先に間引きを試す。間引きで入力数が減り、再採点での低下が0.13点未満なら、そこから探索を始める。
+
+描画範囲の長辺を基準に、±2画素まで0.5画素刻みで倍率を変える。さらに縦方向の倍率を5通り、位置を7通り試す。倍率が両方向とも変わらない場合を除くと最大308通りになる。中心線のずれ、配置の誤差、総合点の減点をそれぞれ1、0.24、0.16の重みで足し、小さい順に横倍率の異なる候補を最大2つ選ぶ。各候補を再採点してから最大21回調整する。最初の2回は中心線を優先する。元の経路を上回ることを通常のルール6で確認したものだけを保存する。
+
+試験では「黒」が99.65点から99.80点、「美」が99.62点から99.69点になった。「口」では元の点数を超えなかった。再実行時にはその時点の保存経路が出発点になる。
+
+```bash
+python layout_fit.py --prepare --root runs/next998 --custom runs/inv990/custom.json --library runs/focus.so --goal 99.80 --margin .020 --seed 367819 --steps 7200 --scale-first --chars 黒美然
+```
+
 ## オフラインでの再採点と一覧照合
 
 `python audit_windows.py` は全1,068字の対戦用経路を読み、`docs/windows-scores.csv` の文字順、経路ID、予測点、推定時間を確認する。Windowsのお手本と「氏」の個別データを使い、ローカルのChromiumで再描画する。再計算した得点、速度、時間、画数、入力数が保存値と異なる場合や、実行中に対象経路が更新された場合は失敗する。実対戦やサイトへの接続は不要。

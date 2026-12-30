@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false, compact=false, deepCompact=false}) => {
+(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false, compact=false, deepCompact=false, scaleSeeds=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const rule6 = model.duel_rules===6;
@@ -796,6 +796,37 @@
         return win.lines;
     }
     let best=evaluate(paths);
+    if (scaleSeeds) {
+        // Try small changes relative to the current raster size. Keep only
+        // one translation per scale pair, then take two distinct widths.
+        const span=Math.max(...best.path.bounds);
+        const candidates=[];
+        for (let i=-2;i<=2;i+=.5) for (let j=-1;j<=1;j+=.5) {
+            if (!i && !j) continue;
+            const sx=1+i/span, sy=sx+j/180;
+            let local;
+            for (let d=0;d<7;d++) {
+                const dx=(d%3-1)*.14, dy=((d*2)%7-3)*.06;
+                const lines=paths.map(line=>line.map(([x,y])=>
+                    [50+(x-50)*sx+dx,50+(y-50)*sy+dy]));
+                if (!lines.every(validEdit)) continue;
+                const t=evaluate(lines);
+                if (!t.lines || !Number.isFinite(t.disagreement+t.layoutLoss)) continue;
+                const cost=t.disagreement+.24*t.layoutLoss+.16*(1-t.value);
+                if (!local || cost<local.cost)
+                    local={i,cost,lines,value:t.value,err:t.disagreement};
+            }
+            if (local && local.value>=.966 && local.err<=.0068) candidates.push(local);
+        }
+        const result=[], widths=new Set();
+        for (const c of candidates.sort((a,b)=>a.cost-b.cost)) {
+            if (widths.has(c.i)) continue;
+            result.push(c.lines);
+            widths.add(c.i);
+            if (result.length===2) break;
+        }
+        return result;
+    }
     if (compact) {
         // Limit the cumulative loss against the original, even after many removals.
         const entry=best.value;
