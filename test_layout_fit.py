@@ -79,6 +79,32 @@ class PrepareTest(unittest.TestCase):
             self.assertEqual(rank.call_args.args[1]["splitStrokes"], "overlap")
             self.assertEqual(fit.improve(overlap), ("旗", 99.81, 99.81))
 
+    def test_projection_restores_best_and_checks_split(self):
+        old = dict(char="今", paths=[[[3, 3], [9, 3]]], lines=1, points=4, score=99.73)
+        split = [[[3, 3], [6, 3]], [[6, 3], [9, 3]]]
+        proposed = [[[3, 3], [6, 4]], [[6, 3], [9, 3]]]
+        with patch.object(fit, "rank_candidates") as rank, patch.object(fit, "check") as check, \
+                patch.object(fit, "propose", return_value=[proposed]) as propose:
+            rank.return_value = split
+            check.return_value = None
+            self.assertIs(fit.refine_projection(None, old, 123, 100, 99.8, .0018, "nodes"), old)
+            self.assertEqual(rank.call_args.args[1]["splitStrokes"], "nodes")
+            propose.assert_not_called()
+            rank.side_effect = [split, proposed]
+            check.side_effect = [dict(old, paths=split, score=99.59, lines=2),
+                                 dict(old, paths=proposed, score=99.8, lines=2)]
+            best = fit.refine_projection(None, old, 123, 100, 99.8, .0018, "expanded")
+            self.assertEqual(best["score"], 99.8)
+            self.assertTrue(rank.call_args.args[1]["projectAxis"])
+            self.assertTrue(propose.call_args.kwargs["project"])
+            check.assert_called_with(None, "今", proposed)
+            rank.side_effect = None
+            rank.return_value = old["paths"]
+            check.side_effect = None
+            check.return_value = None
+            self.assertIs(fit.refine_projection(None, old, 123, 100, 99.8, .0018, "direct"), old)
+            self.assertFalse(rank.call_args.args[1]["projectAxis"])
+
     def test_scale_seeds_keep_best_replay(self):
         old = dict(char="美", score=99.64, points=499, paths=[[[2, 2], [8, 8]]])
         with patch.object(fit, "rank_candidates") as rank, patch.object(fit, "check") as check, \

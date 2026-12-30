@@ -174,3 +174,26 @@ python layout_fit.py --prepare --root runs/affine-trial --custom runs/inv990/cus
 python audit_windows.py --chars 氏教武磁貧協樹仮在授村貸械宙性 --goal 99.50
 python audit_windows.py --goal 99.80
 ```
+
+## 線の向きのずれを角度ごとに調整する
+
+`--project` は、4×4の各区画でお手本と描画の方向ベクトルの差を計算し、選んだ軸に沿う成分を優先して減らす。軸は8方向から試行ごとに選ぶ。最初の10回のうち6回でこの方法を使い、残りの回では全体の配置と中心線の一致度を調整する。候補を作る際に、離れた位置なら同じ筆画の一部を独立して動かし、最大3か所の変更を一度に組み合わせる。外枠を保てる場合は、その辺に沿う移動も試す。
+
+| モード | 初期経路 | 最大反復数 |
+|---|---|---:|
+| `direct` | 現在の経路から始める | 19 |
+| `expanded` | マウスの入力点に展開し、筆画の中央付近で分ける | 21 |
+| `nodes` | 元の制御点を使い、中央から両端へ分割位置を探す | 21 |
+
+分割直後に得点が下がっても、下げ幅が0.19点以内なら調整を続ける。通常のルール6採点で元の得点を超えた経路だけを採用する。入力数・画数・所要時間の制限は共通。補間点の調整は隔回で行うため、`--dense` との併用は不要。
+
+以下は探索例。入力の経路が変わると結果も変わる。共有ライブラリは更新後に再ビルドする。
+
+```bash
+export OPENBLAS_NUM_THREADS=1
+mkdir -p runs
+g++ -O3 -std=c++17 -march=native -DBIMOJI_VARY_STROKES -DBIMOJI_FOCUS_ERRORS -shared -fPIC layout_fit.cpp -o runs/projection.so
+python layout_fit.py --prepare --root runs/project --library runs/projection.so --custom runs/inv990/custom.json --goal 99.80 --margin .017 --steps 8200 --seed 643274 --project nodes --chars 今
+python layout_fit.py --root runs/project --library runs/projection.so --custom runs/inv990/custom.json --goal 99.80 --margin .017 --steps 8200 --seed 961681 --project expanded --chars 仏
+python layout_fit.py --root runs/project --library runs/projection.so --custom runs/inv990/custom.json --goal 99.80 --margin .017 --steps 8200 --seed 953042 --project direct --chars 冷
+```

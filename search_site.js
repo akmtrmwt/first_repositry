@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false, compact=false, deepCompact=false, splitStrokes=false, scaleSeeds=false}) => {
+(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, projectAxis=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false, compact=false, deepCompact=false, splitStrokes=false, scaleSeeds=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const rule6 = model.duel_rules===6;
@@ -311,6 +311,9 @@
     const ranking = suggestions && !inspect && !returnScore;
     const preferCenter = centerFirst && ranking;
     const preferCell = worstCellFirst && ranking;
+    const projecting = projectAxis && ranking;
+    const theta = (variant % 8) * Math.PI / 8;
+    const ax = Math.cos(theta), ay = Math.sin(theta);
     let areaScore;
     function samples(line) {
         const points=[{x:line[0][0]/100,y:line[0][1]/100}];
@@ -620,9 +623,12 @@
             const cell=.28*Math.abs(grid[i+2]-target.grid[i+2])+
                 .31*Math.hypot(grid[i]-target.grid[i],grid[i+1]-target.grid[i+1]);
             loss+=cell;
-            if (preferCell) worst=Math.max(worst,cell);
+            if (projecting) {
+                worst+=.31*Math.abs(ax*(grid[i]-target.grid[i])+ay*(grid[i+1]-target.grid[i+1]));
+            } else if (preferCell) worst=Math.max(worst,cell);
         }
-        loss+=4*worst;
+        if (projecting) loss=.23*loss+1.06*worst;
+        else loss+=4*worst;
         let extra=Math.max(0,parts.length-target.parts.length);
         if (timed) {
             let change=0, total=0;
@@ -641,7 +647,7 @@
                 result.layoutLoss=loss;
                 // When the two losses tie, a strict maximum can block both
                 // edits. Briefly favor their mean before restoring the maximum.
-                loss=preferCenter ? .052*loss+.948*disagreement : Math.max(loss,disagreement)+(preferCell ? .32 : plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement)
+                loss=projecting ? loss+.17*disagreement : preferCenter ? .052*loss+.948*disagreement : Math.max(loss,disagreement)+(preferCell ? .32 : plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement)
                     -balance*Math.abs(loss-disagreement)/2;
             }
             if (original && !anchor) {
@@ -799,25 +805,33 @@
     if (splitStrokes) {
         // Standard splits share one endpoint. In overlap mode we can move the
         // two ends independently along the interval between mouse samples.
-        const overlap=splitStrokes==="overlap";
+        const nodes=splitStrokes==="nodes";
+        const expanded=nodes || splitStrokes==="expanded";
+        const overlap=expanded || splitStrokes==="overlap";
         const offsets=overlap ? [0,-2,2,-1,1,-4,4] : [0,-1,1,-2,2,-3,3];
         const ends=overlap ? [[0,1],[.25,.75],[.5,.5],[.75,.25],[1,0],[.7,1],[0,.3]] : [[0,0]];
-        const minValue=best.value-(overlap ? .00085 : .0006);
-        const maxLines=Math.min(strokeLimit,paths.length+(overlap ? 18 : 22));
+        const minValue=best.value-(nodes ? .00175 : expanded ? .00125 : overlap ? .00085 : .0006);
+        const maxLines=Math.min(strokeLimit,paths.length+(expanded ? 35 : overlap ? 18 : 22));
         let attempts=0;
-        for (let pass=0;pass<(overlap ? 4 : 3) && best.lines.length<maxLines;pass++) {
+        for (let pass=0;pass<(expanded ? 5 : overlap ? 4 : 3) && best.lines.length<maxLines;pass++) {
             const lines=best.lines.slice().sort((a,b)=>sampled(b).length-sampled(a).length);
             let cuts=0;
             for (const line of lines) {
-                if (best.lines.length>=maxLines || (overlap && attempts>=680)) break;
-                const points=sampled(line).map(q=>[q.x*100,q.y*100]);
-                if (points.length<(overlap ? 9 : 10)) break;
+                if (best.lines.length>=maxLines || (overlap && attempts>=(nodes ? 1500 : expanded ? 780 : 680))) break;
+                // Nodes keep the original sample intervals on either side of the cut.
+                const points=nodes ? line : sampled(line).map(q=>[q.x*100,q.y*100]);
+                if (points.length<(expanded ? 6 : overlap ? 9 : 10)) {
+                    if (nodes) continue;
+                    break;
+                }
                 const index=best.lines.indexOf(line), mid=points.length>>1;
-                const floor=Math.max(minValue,best.value-(overlap ? .00027 : .00021));
+                const floor=Math.max(minValue,best.value-(nodes ? .00095 : expanded ? .00045 : overlap ? .00027 : .00021));
                 let chosen;
-                for (const d of offsets) {
+                const margin=expanded ? 2 : 3;
+                for (let i=0;i<(nodes ? points.length : offsets.length);i++) {
+                    const d=nodes ? (i%2 ? -(i+1)/2 : i/2) : offsets[i];
                     const k=mid+d;
-                    if (k<3 || k>points.length-4) continue;
+                    if (k<margin || k>=points.length-margin) continue;
                     const interpolate=t=>points[k].map((x,i)=>x+t*(points[k+1][i]-x));
                     for (const [end,start] of ends) {
                         const left=points.slice(0,k+1), right=points.slice(k+1);

@@ -19,7 +19,7 @@ from skeleton import compare_points, features, grid
 
 
 def init(library, custom):
-    global fit, center_fit, cell_fit, stamps
+    global fit, center_fit, cell_fit, projection_fit, recover_fit, stamps
     j.init(Path("runs/model.woff2"), Path("runs/windows/refs.zip"))
     j.models["氏"] = json.loads(custom.read_text(encoding="utf8"))
     native = ct.CDLL(str(library.resolve()))
@@ -29,7 +29,9 @@ def init(library, custom):
                     [ct.c_int, ct.c_int, ct.c_double, ct.c_void_p, ct.c_int])
     center_fit = getattr(native, "fit_center", None)
     cell_fit = getattr(native, "fit_worst_cell", None)
-    for fn in (center_fit, cell_fit):
+    projection_fit = getattr(native, "fit_projection", None)
+    recover_fit = getattr(native, "fit_recover", None)
+    for fn in (center_fit, cell_fit, projection_fit, recover_fit):
         if fn is not None:
             fn.restype = fit.restype
             fn.argtypes = fit.argtypes
@@ -83,7 +85,7 @@ def render_path(handle, data):
     }""", payload)
 
 
-def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False):
+def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False, project=False):
     validate(row)
     char = row["char"]
     data = samples(row["paths"], DUEL_SPEED, char=char)
@@ -98,7 +100,8 @@ def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False)
     hist = np.ascontiguousarray(grid(f)/f[:, 4].sum(), dtype=np.float64)
     lengths = np.array(list(map(len, row["paths"])), dtype=np.intc)
     points = np.concatenate(row["paths"]).astype(np.float64)
-    if (pixels.size != 128**2 or args.size != 6 or hist.size != 48 or
+    if (np.any(args[2:4] < 0) or np.any(args[2:4] + b > 256) or np.any(b <= 0) or
+            pixels.size != 128**2 or args.size != 6 or hist.size != 48 or
             points.shape != (lengths.sum(), 2) or not 1 <= len(lengths) <= 80 or
             lengths.min() < 2 or DUEL_SPEED != 570):
         raise ValueError(f"Invalid native input for {char}")
@@ -121,6 +124,8 @@ def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False)
     stats = np.zeros(4)
     buffers = (lengths, points, pixels, target, stamps, args, hist)
     search = center_fit if center else cell_fit if cell else fit
+    if project:
+        search = projection_fit if cell else recover_fit
     if search is None:
         raise ValueError("Rebuild layout_fit.cpp for this search mode")
     search(len(lengths), *(z.ctypes.data for z in buffers), seed, steps, goal, stats.ctypes.data, variants)
@@ -201,6 +206,60 @@ def refine_scale(handle, row, seed, steps, goal, loss, dense=False, *, wide=Fals
     return best
 
 
+def refine_projection(handle, row, seed, steps, goal, loss, mode):
+    """Alternate directional edits with full-layout recovery, retaining verified gains."""
+    best = current = row
+    char = row["char"]
+    params = dict(char=char, speed=DUEL_SPEED, cells=True, timed=True, budget=True,
+                  pointLimit=500, strokeLimit=MAX_DUEL_STROKES, reuseCanvas=True,
+                  limit=9, plateau=True, goal=goal/100+.00005)
+    if mode != "direct":
+        if row["lines"] > 68 or row["points"] > 458:
+            compact = rank_candidates(handle, dict(params, paths=row["paths"], variant=seed,
+                                                    compact=True, deepCompact=True))
+            trial = check(handle, char, compact["paths"])
+            if trial and trial["score"] >= row["score"]-.08:
+                current = trial
+                if trial["score"] > best["score"]:
+                    best = trial
+        if best["score"] >= goal:
+            return best
+        lines = rank_candidates(handle, dict(params, paths=current["paths"], variant=seed,
+                                              splitStrokes=mode))
+        trial = check(handle, char, lines)
+        if not trial or trial["score"] < row["score"]-.19 or trial["lines"] <= current["lines"]:
+            return best
+        current = trial
+        if trial["score"] > best["score"]:
+            best = trial
+    for k in range(19 if mode == "direct" else 21):
+        if best["score"] >= goal:
+            break
+        variant = seed + k*(13479 if mode == "direct" else 12291)
+        focus = k in (0, 1, 4, 5, 8, 9)
+        lines = current["paths"]
+        source = [subdivide(line) for line in lines] if k % 2 == 0 else lines
+        proposals = propose(handle, dict(current, paths=source), variant,
+                            min(steps, 5850) if focus else steps,
+                            min(.00045, loss) if focus else loss, k % 3 != 2,
+                            cell=focus, project=True)
+        if all(p == source for p in proposals):
+            continue
+        paths = rank_candidates(handle, dict(params, paths=source, variant=variant,
+                                              suggestions=proposals, projectAxis=focus))
+        paths = [old if edit == expanded else edit for old, expanded, edit in
+                 zip(lines, source, paths, strict=True)]
+        if paths == lines:
+            continue
+        candidate = check(handle, char, paths)
+        floor = max(row["score"]-.22, current["score"]-(.18 if focus else .015))
+        if candidate and candidate["score"] >= floor:
+            current = candidate
+            if current["score"] > best["score"]:
+                best = current
+    return best
+
+
 def improve(task):
     path, seed, steps, goal, margin, paired, *options = task
     center_first = bool(options and options[0])
@@ -209,6 +268,7 @@ def improve(task):
     dense = len(options) > 3 and options[3]
     split = len(options) > 8 and options[8]
     wide = len(options) > 7 and options[7]
+    projection = options[10] if len(options) > 10 else None
     affine = len(options) > 9 and options[9]
     scale = affine or wide or (len(options) > 6 and options[6])
     deep = len(options) > 5 and options[5]
@@ -218,6 +278,8 @@ def improve(task):
     row = state["row"]
     char = row["char"]
     tag = f"layout-v2-{seed}-{steps}-{goal}-{margin}-{paired}"
+    if projection:
+        tag += f"-projection-{projection}"
     if split:
         tag += "-split-overlap" if split == "overlap" else "-split"
     if scale:
@@ -243,6 +305,9 @@ def improve(task):
         # verified score separately, including the original input.
         current = row
         rounds = 15 if center_first else 12 if cell_first else 1
+        if projection:
+            state["row"] = refine_projection(handle, row, seed, steps, goal, loss, projection)
+            rounds = 0
         if scale:
             state["row"] = refine_scale(handle, row, seed, steps, goal, loss, dense,
                                         wide=wide, affine=affine)
@@ -404,6 +469,8 @@ def main():
                       help="Split long strokes into independent sections before refining them")
     mode.add_argument("--split-overlap", dest="split_first", action="store_const", const="overlap",
                       help="Try gaps and overlaps between the two ends of a split stroke")
+    mode.add_argument("--project", choices=("direct", "expanded", "nodes"),
+                      help="Refine directional residuals, optionally splitting samples or control points")
     mode.add_argument("--restart-from", type=Path, metavar="CATALOG",
                       help="Rescore an alternate JSONL catalog and refine its coordinates for up to 14 rounds")
     parser.add_argument("--dense", action="store_true",
@@ -415,6 +482,8 @@ def main():
         parser.error("Invalid search parameters")
     if not args.custom.is_file() or not args.library.is_file():
         parser.error("Missing custom reference or layout library")
+    if args.project and args.dense:
+        parser.error("--project already alternates dense and ordinary controls")
     if args.prepare:
         prepare(args.root, args.goal)
     base = load(args.root/"base.jsonl")
@@ -432,10 +501,10 @@ def main():
             tasks.append((state["row"]["score"], path))
     low_first = (args.center_first or args.worst_cell_first or alternates or args.dense
                  or args.compact_first or args.deep_compact or args.scale_first or args.wide_scale
-                 or args.split_first or args.affine_first)
+                 or args.split_first or args.affine_first or args.project)
     work = [(path, args.seed, args.steps, args.goal, args.margin, args.paired, args.center_first,
              args.worst_cell_first, alternates.get(path.stem), args.dense, args.compact_first,
-             args.deep_compact, args.scale_first, args.wide_scale, args.split_first, args.affine_first)
+             args.deep_compact, args.scale_first, args.wide_scale, args.split_first, args.affine_first, args.project)
             for _, path in sorted(tasks, reverse=not low_first)]
     if not work:
         return

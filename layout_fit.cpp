@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstring>
 #include <random>
+#include <queue>
+#include <tuple>
 #include <vector>
 // Rule 6 proposal generator. No candidate scores are published from here.
 // Each process runs one fit at a time. The caller owns the buffers.
@@ -313,7 +315,8 @@ struct Grid {
 };
 static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
                                  Byte *stamps, double *args, double *target, int seed, int steps,
-                                 double goal, double *out, int variants, bool centerFirst, bool focusCell = false) {
+                                 double goal, double *out, int variants, bool centerFirst, bool focusCell = false,
+                                 bool project = false) {
     const bool paired = variants > 1;
 #ifdef BIMOJI_VARY_STROKES
     constexpr bool varied = true;
@@ -415,10 +418,21 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
     // Linearize the two blurred overlaps around the current browser image.
     // The final replay recomputes them from scratch.
     double overlap = args[6], weight = args[7];
+    // The double-angle orientation vectors are periodic over a half-turn.
+    const double theta = (seed % 8) * 3.141592653589793 / 8;
+    const double ax = cos(theta), ay = sin(theta);
     auto cost = [&](const Grid &g, double match) {
         double loss = g.loss(target, focusCell);
         // A temporary search objective. The final replay uses the ordinary score.
-        if (centerFirst && trackAgreement)
+        if (project && focusCell) {
+            double projected = 0;
+            for (int t = 0; t < 48; t += 3) {
+                double u = g.v[t] / g.mass - target[t];
+                double v = g.v[t + 1] / g.mass - target[t + 1];
+                projected += .31 * fabs(ax * u + ay * v);
+            }
+            loss = .23 * g.loss(target) + 1.06 * projected + .17 * g.mismatch;
+        } else if (centerFirst && trackAgreement)
             loss = .052 * loss + .948 * g.mismatch;
         else
             loss = max(loss, g.mismatch) + (focusCell ? .32 : .04) * min(loss, g.mismatch);
@@ -431,6 +445,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
         Grid g;
         double gain, smooth, quality;
         Box region;
+        int first, last;
     };
 #ifdef BIMOJI_FOCUS_ERRORS
     // Project the initial centerline errors back to drawing coordinates.
@@ -596,15 +611,39 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                 }
         }
         bool valid = true;
-        for (int y = box.y; y <= box.b; y++)
-            for (int x = box.x; x <= box.r; x++) {
-                if (x > args[2] && y > args[3] && x < args[2] + args[4] - 1 &&
-                    y < args[3] + args[5] - 1)
-                    continue;
-                int p = y * 256 + x;
-                if ((accepted[p] > 20) != (paper[p] > 20))
-                    valid = false;
+        const int left = args[2], right = left + int(args[4]) - 1;
+        const int top = args[3], bottom = top + int(args[5]) - 1;
+        // When projecting, allow ink to move along a boundary if the
+        // normalizer will still see the same four extrema.
+        unsigned edges = 0;
+        if (box.x <= left || box.r >= right || box.y <= top || box.b >= bottom) {
+            for (int y = box.y; y <= box.b; y++)
+                for (int x = box.x; x <= box.r; x++) {
+                    if (x > left && y > top && x < right && y < bottom)
+                        continue;
+                    int p = y * 256 + x;
+                    if ((accepted[p] > 20) == (paper[p] > 20))
+                        continue;
+                    if (!project || x < left || x > right || y < top || y > bottom) {
+                        if (!project || paper[p] > 20)
+                            valid = false;
+                    } else if (paper[p] <= 20) {
+                        edges |= (x == left) + 2 * (x == right) + 4 * (y == top) + 8 * (y == bottom);
+                    }
+                }
+        }
+        if (edges) {
+            for (int y = top; y <= bottom; y++) {
+                if (paper[256 * y + left] > 20) edges &= ~1u;
+                if (paper[256 * y + right] > 20) edges &= ~2u;
             }
+            for (int x = left; x <= right; x++) {
+                if (paper[256 * top + x] > 20) edges &= ~4u;
+                if (paper[256 * bottom + x] > 20) edges &= ~8u;
+            }
+            if (edges)
+                valid = false;
+        }
         Img m = mask;
         Box change;
         double area = 0, gain = 0;
@@ -674,9 +713,19 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                         dup = true;
                         break;
                     }
-                if (!dup)
-                    pool.push_back(
-                        {i, alt.points - old.points, trial, g, gain, smoother, quality, affected});
+                if (!dup) {
+                    int first = 0, last = lengths[i] - 1;
+                    if (project) {
+                        auto unchanged = [&](int k) {
+                            return trial[k].x == routes[i][k].x && trial[k].y == routes[i][k].y;
+                        };
+                        while (first <= last && unchanged(first)) first++;
+                        while (first <= last && unchanged(last)) last--;
+                    }
+                    if (first <= last)
+                        pool.push_back({i, alt.points - old.points, trial, g, gain, smoother,
+                                        quality, affected, first, last});
+                }
             }
             copyBox(paper, accepted);
 
@@ -723,7 +772,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
         };
         auto disjoint = [](const Response &a, const Response &b) {
             auto r = a.region, s = b.region;
-            return a.stroke != b.stroke &&
+            return (a.stroke != b.stroke || a.last + 1 < b.first || b.last + 1 < a.first) &&
                    (r.x > s.r - 4 || r.r < s.x + 4 || r.y > s.b - 4 || r.b < s.y + 4);
         };
         for (int attempt = 0; attempt < variants; attempt++) {
@@ -733,7 +782,8 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
             double best = cost(current, match) + wobble(reversal, turns);
             int samples = total;
             for (int iter = 0; iter < 9; iter++) {
-                int a = -1, b = -1;
+                int a = -1, b = -1, c = -1;
+                priority_queue<tuple<double, int, int>> topPairs;
                 auto legal = [&](int u) {
                     for (int p : chosen)
                         if (!disjoint(pool[p], pool[u]))
@@ -763,6 +813,11 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                         plus(pair, q);
                         double v = cost(pair, match + p.gain + q.gain) +
                                    max(0., wobble(reversal, turns) - smooth - p.smooth - q.smooth);
+                        if (project && iter == 0 &&
+                            (topPairs.size() < 96 || v < get<0>(topPairs.top()))) {
+                            topPairs.emplace(v, i, j);
+                            if (topPairs.size() > 96) topPairs.pop();
+                        }
                         if (v < best) {
                             best = v;
                             a = i;
@@ -770,9 +825,33 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                         }
                     }
                 }
+                // A third edit can balance residuals left by a promising pair.
+                while (!topPairs.empty()) {
+                    auto [value, i, j] = topPairs.top();
+                    topPairs.pop();
+                    auto &p = pool[i], &q = pool[j];
+                    Grid pair = current;
+                    plus(pair, p);
+                    plus(pair, q);
+                    for (int k = 0; k < int(pool.size()); k++) {
+                        auto &r = pool[k];
+                        if (samples + p.n + q.n + r.n > 500 || !disjoint(p, r) || !disjoint(q, r))
+                            continue;
+                        Grid next = pair;
+                        plus(next, r);
+                        double v = cost(next, match + p.gain + q.gain + r.gain) +
+                            max(0., wobble(reversal, turns) - smooth - p.smooth - q.smooth - r.smooth);
+                        if (v < best) {
+                            best = v;
+                            a = i;
+                            b = j;
+                            c = k;
+                        }
+                    }
+                }
                 if (a < 0)
                     break;
-                for (int i : {a, b})
+                for (int i : {a, b, c})
                     if (i >= 0) {
                         auto &p = pool[i];
                         chosen.push_back(i);
@@ -785,8 +864,11 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                     break;
             }
             winner = routes;
-            for (int i : chosen)
-                winner[pool[i].stroke] = pool[i].line;
+            for (int i : chosen) {
+                const auto &edit = pool[i];
+                for (int k = edit.first; k <= edit.last; k++)
+                    winner[edit.stroke][k] = edit.line[k];
+            }
             int cur = 0;
             for (auto &line : winner)
                 for (auto p : line)
@@ -829,4 +911,16 @@ extern "C" double fit_worst_cell(int n, int *lengths, Point *paths, Byte *pixels
                             double goal, double *out, int variants) {
     return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
                     goal, out, variants, false, true);
+}
+extern "C" double fit_projection(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
+                            Byte *stamps, double *args, double *target, int seed, int steps,
+                            double goal, double *out, int variants) {
+    return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
+                    goal, out, variants, false, true, true);
+}
+extern "C" double fit_recover(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
+                            Byte *stamps, double *args, double *target, int seed, int steps,
+                            double goal, double *out, int variants) {
+    return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
+                    goal, out, variants, false, false, true);
 }
