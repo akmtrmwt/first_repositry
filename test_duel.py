@@ -36,7 +36,7 @@ class DuelTest(unittest.TestCase):
             write_route(20)
             with patch("sys.argv", ["duel.py", "--series", "--catalog", str(catalog)]), \
                     patch("site_catalog.CHARS", "木"), patch("duel.data_dir", return_value=Path(folder)), \
-                    patch("duel.sync_playwright"), patch("duel.open_profile"), \
+                    patch("duel.open_profile"), \
                     patch("duel.run_series", side_effect=series) as run:
                 main()
                 run.assert_called_once()

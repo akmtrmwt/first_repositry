@@ -1,3 +1,4 @@
+import shutil
 import csv
 import signal
 import tempfile
@@ -7,7 +8,7 @@ from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
-from duel import SITE, open_profile, run_series, session
+from duel import SITE, run_series, session
 from duel_history import summary
 
 
@@ -29,6 +30,14 @@ function finish() {
     };
 }
 </script>"""
+
+
+def open_profile(pw, root, show):
+    profile = root/"chromium"
+    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return pw.chromium.launch_persistent_context(
+        user_data_dir=str(profile.resolve()), executable_path=shutil.which("chromium"),
+        handle_sigint=False, headless=not show, viewport={"width": 900, "height": 960}, locale="ja-JP")
 
 
 def fake_site(context):

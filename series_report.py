@@ -7,8 +7,6 @@ from pathlib import Path
 import re
 import sys
 
-from playwright.sync_api import sync_playwright
-
 from duel import open_profile, run_series
 from duel_history import data_dir
 from site_catalog import WINDOWS_CATALOG, load_duel
@@ -53,14 +51,11 @@ def main():
     p.add_argument("--require-name", required=True)
     p.add_argument("--initial-rating", type=int)
     p.add_argument("--matches", type=int)
-    p.add_argument("--headless", action="store_true")
     p.add_argument("--catalog", type=Path, default=WINDOWS_CATALOG)
     args = p.parse_args()
     if not args.require_name.strip() or (args.matches is not None and args.matches < 1):
         p.error("名前と試合数を確認してください")
     root = data_dir()
-    if not (root/"chromium").is_dir():
-        p.error("既存の対戦プロフィールがありません")
     out = sys.stdout
     count = 0
     rows = {}
@@ -81,14 +76,13 @@ def main():
         count += 1
         print(f"第{count}戦\n{scoreboard(report)}", file=out, flush=True)
 
-    with sync_playwright() as pw, open(os.devnull, "w") as quiet, redirect_stdout(quiet):
-        context = open_profile(pw, root, not args.headless)
-        try:
-            page = context.pages[0] if context.pages else context.new_page()
-            run_series(page, rows, root, None, args.matches, before_match=prepare,
+    context = open_profile()
+    try:
+        with open(os.devnull, "w") as quiet, redirect_stdout(quiet):
+            run_series(context.pages[0], rows, root, None, args.matches, before_match=prepare,
                        after_match=announce)
-        finally:
-            context.close()
+    finally:
+        context.close()
 
 
 if __name__ == "__main__":

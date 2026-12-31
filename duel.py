@@ -1,18 +1,18 @@
 """全国対戦用の専用ブラウザと戦績管理"""
 import argparse
 import re
-import shutil
 import signal
 import time
 from datetime import datetime
 from pathlib import Path
 
-from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout, sync_playwright
+from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout
 
 from audit_duel import match_summary
 from draw import SITE, draw
 from duel_history import data_dir, history, new_match, save
-from watch_ratings import INTERVAL, fetch, snapshot
+from watch_ratings import INTERVAL, snapshot
+from tor_duel import Page as TorPage, TorError, open_profile
 from site_catalog import duel_catalog, load_duel, route_id
 
 DUEL = SITE + "#duel"
@@ -92,10 +92,17 @@ def play(page, rows, report, timeout=180):
                 print(entry, flush=True)
                 continue
             paper = page.locator('.brush-sheet[data-closed="false"] canvas')
-            side = paper.bounding_box()["width"]
-            paths = [[(x/100, y/100) for x, y in line] for line in row["paths"]]
             start = time.monotonic()
-            draw(page, paper, paths, 7*side/344, row["speed"]*side/344)
+            if isinstance(page, TorPage):
+                if not page.draw_route(paper, row, deadline=detected+state["left"]-.35):
+                    entry["status"] = "late"
+                    entry["seconds"] = round(time.monotonic()-start, 3)
+                    print(entry, flush=True)
+                    continue
+            else:
+                side = paper.bounding_box()["width"]
+                paths = [[(x/100, y/100) for x, y in line] for line in row["paths"]]
+                draw(page, paper, paths, 7*side/344, row["speed"]*side/344)
             entry["seconds"] = round(time.monotonic()-start, 3)
             now = current(page)
             entry["left_after_draw"] = now["left"] if now and now["index"] == state["index"] else None
@@ -123,12 +130,9 @@ def play(page, rows, report, timeout=180):
     return False
 
 
-def open_profile(pw, root, show):
-    profile = root/"chromium"
-    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return pw.chromium.launch_persistent_context(
-        user_data_dir=str(profile.resolve()), executable_path=shutil.which("chromium"),
-        handle_sigint=False, headless=not show, viewport={"width": 900, "height": 960}, locale="ja-JP")
+def fetch(context):
+    """Keep the ranking request in the same Tor Browser as the match."""
+    return context.pages[0].rankings()
 
 
 def version(page):
@@ -141,16 +145,12 @@ def rating_box(page):
 
 
 def lobby(page, rated=None):
-    page.goto("about:blank")
-    # Revalidate the application shell without deleting the player's browser data.
-    def revalidate(route):
-        route.fallback(headers={**route.request.headers, "cache-control": "no-cache"})
-
-    page.route(SITE, revalidate)
-    try:
+    if isinstance(page, TorPage):
+        page.open_lobby()
+    else:
+        # Offline test fixtures use an intercepted Playwright context.
+        page.goto("about:blank")
         page.goto(SITE, wait_until="domcontentloaded", timeout=30000)
-    finally:
-        page.unroute(SITE, revalidate)
     page.get_by_text("全国対戦", exact=True).first.click()
     page.wait_for_url(DUEL)
     page.get_by_text("月間レート戦に参加", exact=True).first.wait_for()
@@ -384,8 +384,6 @@ def main():
         parser.error("--matches は --series と一緒に1以上の整数で指定してください")
     root = data_dir()
     print("対戦データ", root)
-    if args.require_name and not (root/"chromium").is_dir():
-        raise SystemExit("既存の対戦プロフィールがありません。以前対戦したWindowsユーザーで実行してください")
     if args.stats:
         history(root)
         return
@@ -396,13 +394,14 @@ def main():
     if args.rated_once or args.series:
         print("TOP100入賞歴は匿名でも無期限公開・取消不可。試合中の退出は負けになります。")
     show = args.show or args.series
+    print("対戦ブラウザ Tor Browser（旧 Chromium のレートやログインは移行しません）")
     catalog = args.catalog or duel_catalog()
     rows = load_duel(catalog)
     print("対戦用の描画経路", catalog, next(iter(rows.values()))["speed"], "px/秒")
-    with sync_playwright() as pw:
-        context = open_profile(pw, root, show)
+    try:
+        context = open_profile()
         try:
-            page = context.pages[0] if context.pages else context.new_page()
+            page = context.pages[0]
             if args.check:
                 lobby(page)
                 if page.get_by_text(RULE_CHANGE).first.is_visible():
@@ -427,6 +426,8 @@ def main():
                     rated=not args.practice_once)
         finally:
             context.close()
+    except (TorError, PlaywrightTimeout, OSError) as exc:
+        raise SystemExit(f"Tor Browser での対戦を停止しました。{exc}") from None
 
 
 if __name__ == "__main__":

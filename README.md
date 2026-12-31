@@ -1,6 +1,6 @@
 # 美文字のマウス描画実験
 
-[対戦専用ブラウザと戦績管理](docs/duel.md) を使う場合は `python duel.py --series` で初戦から確認入力なしで自動連戦します。10試合で終了するには `--matches 10` を追加します。戦績の確認は `python duel.py --stats` です。
+対戦は [専用の Tor Browser](docs/duel.md) で行います。旧 Chromium のレートは自動移行されません。最初に `python duel.py --check` で接続を確認してください。 `python duel.py --series` で初戦から確認入力なしで自動連戦します。10試合で終了するには `--matches 10` を追加します。戦績の確認は `python duel.py --stats` です。
 
 [配布フォント全1,068字の対戦前練習](docs/site.md) に対応しました。1文字の描画は `python draw.py 学 --profile site --show`、フォント準備後の連続ローカル採点は `python site_practice.py "$BIMOJI_FONT" 学校議` で実行できます。
 
@@ -19,7 +19,7 @@
 従来の `fitted` はサイトのオフライン採点で96.19点と95.80点を記録した設定です。
 
 Python 3.12 と Playwright を使用します。従来の個別設定では「一」「十」「三」「日」「大」「木」「田」「林」「時」「鬱」「議」を一画ずつ描きます。
-仮想環境で以下を実行します。PATH に chromium がある場合はそちらを優先します。
+以下は従来の個別描画やオフライン採点用です。これらは Chromium を使用します。対戦のみの場合は [Tor Browser の準備](docs/duel.md) を参照してください。
 
 ```sh
 python -m pip install -r requirements.txt
@@ -143,7 +143,7 @@ Windows の `duel.py` は [Windows向け経路](profiles/site-windows.jsonl) を
 python windows_routes.py
 ```
 
-配布フォントを初回に取得し、対戦と同じ選択方法でChromiumを起動します。
+配布フォントを初回に取得し、採点用の Chromium を起動します。
 お手本を保存し、全1,068字の既存経路を再採点してから、97点未満の文字を低い順に探索します。
 「浅」はWindows向けの保存候補も再採点します。候補の順位付けと最終判定に同じお手本を使用し、
 完全版の予測が改善した経路だけを採用します。オンライン対戦や実サイトへの採点送信は行いません。

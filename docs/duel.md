@@ -1,18 +1,28 @@
 # 全国対戦の観戦と初戦の記録
 
-## 手元のPCで次の試合を見る
+## Windows で Tor Browser から参加する
 
-[リポジトリ](../README.md)の work ブランチを手元に用意し、PCのターミナルでリポジトリ直下から実行する。Python とデスクトップ画面が必要。依存関係と Chromium が導入済みなら最後の行だけでよい。
+`duel.py` と `series_report.py` は対戦時に Tor Browser 本体を起動する。Chrome や Chromium、通常の Firefox には切り替えない。
+[公式配布元](https://www.torproject.org/download/)から **対戦専用** の Tor Browser を別フォルダにインストールし、起動中の Tor Browser は閉じておく。公式の[署名確認手順](https://support.torproject.org/tor-browser/getting-started/verifying-tor-browser/)も参照。
+PowerShell でリポジトリの直下から次を実行する。
 
-```bash
+```powershell
+Set-Location "$HOME\AI\first_repositry"
+git pull --ff-only origin work
 python -m pip install -r requirements.txt
-python -m playwright install chromium
-python duel.py --rated-once --show
+$env:BIMOJI_TOR_BROWSER = "$HOME\Desktop\Tor Browser\Browser\firefox.exe"
+python duel.py --check
 ```
 
-対戦専用の Chromium に全国対戦画面が開く。表示を確認してからターミナルで Enter を押すと、月間レート戦の相手を1回だけ探す。開始前に中止する場合は Ctrl+C。対戦中はマウス操作、スクロール、画面サイズ変更を避ける。試合終了後はターミナルで Enter を押すまで結果を表示する。
+- インストール先が違う場合は環境変数の値を合わせる。既定の検索先は上記パス、Linux では `~/tor-browser/Browser/firefox`。Windows のショートカットではなく実行ファイルを指定する。
+- 起動後に接続画面が出たら「接続」を押す。Tor Project の接続確認ページを Tor Browser で開き、Tor 経由の確認に成功した場合だけ対戦サイトに進む。`--check` は全国対戦画面を確認して終了し、試合には申し込まない。
+- 自動操作は実行中だけローカルの WebDriver BiDi ポートを開く。同じ PC の他のアプリがこのポートに接続できる可能性がある。信頼できる PC でのみ使い、普段使いの Tor Browser や個人用タブとの共用を避ける。連戦中のランキング照合も同じ Tor Browser で行う。単独の監視ツールやオフライン採点用のブラウザは別設定。Tor の保護設定や Canvas 保護を無効にしない。
+- **旧 Chromium のログイン、レート、Cookie は移行しない。** Tor Browser は終了時にサイトデータを消去するため、次回起動時の同一アカウントは保証されない。名前を同じにしてもレートは引き継げない。既存アカウントでの参加が必要な場合は、初戦の前に名前とレートを検証する `series_report.py` を使う。
+- Tor はブラウザの脆弱性や端末からの情報流出全般を防ぐものではない。ランキング名、戦績、結果画像には個人を識別できる情報が含まれ得る。対戦経路の得点は従来の Chromium 基準の予測であり、Tor Browser の描画や通信遅延によって得点低下や時間切れが起き得る。
 
-サイトの案内によると、対戦中の退出は負けとなり、参加によって両部門のTOP100入賞歴が匿名でも無期限・取消不可で公開される。新規ブラウザでは初戦終了後に月間ランキング名を設定できる。公開名を保存したい場合のみ `--name "希望の名前"` を追加する。同じPCの同じWindowsユーザーで起動すると対戦専用のブラウザデータを再利用する。以前の一時ブラウザや別のPCのデータは移行されない。サイト側の月替わりやデータの失効による変化はあり得る。
+初回は `python duel.py --practice-once --show` で練習対戦を確認できる。月間レート戦に1回参加する場合は `python duel.py --rated-once --show` を実行する。表示を確認してからターミナルで Enter を押すと相手を1回だけ探す。開始前に中止する場合は Ctrl+C。対戦中はマウス操作、スクロール、画面サイズ変更を避ける。試合終了後はターミナルで Enter を押すまで結果を表示する。
+
+サイトの案内によると、対戦中の退出は負けとなり、参加によって両部門のTOP100入賞歴が匿名でも無期限・取消不可で公開される。公開名を保存したい場合のみ `--name "希望の名前"` を追加する。
 
 ## Windows で使う経路と予測点
 
@@ -199,7 +209,7 @@ Windows では起動時の「対戦用の描画経路」の末尾が `site-windo
 
 ## Windows で続けて対戦する
 
-既に work ブランチを取得している場合は PowerShell で次を実行する。
+上記の Tor Browser の準備と接続確認を終えてから、同じ PowerShell で次を実行する。
 
 ```powershell
 Set-Location "$HOME\AI\first_repositry"
@@ -250,7 +260,7 @@ explorer.exe "$env:LOCALAPPDATA\BimojiDuel"
 
 | 保存先 | 内容 |
 |---|---|
-| chromium | 専用プロフィール。Cookie などを含むため他者と共有しない |
+| chromium | 旧バージョンのプロフィール。現在は使用しない。Cookie などを含むため他者と共有しない |
 | matches | 各試合の結果 JSON と結果画面の PNG |
 | history.csv | 開始時刻、勝敗、双方の合計点、試合前後のレート |
 

@@ -5,8 +5,8 @@ from unittest.mock import Mock, patch
 
 from playwright.sync_api import sync_playwright
 
-from duel import DUEL, capture_rating, RatingGoal, open_profile, rival_rating, run_series
-from test_duel_session import LOBBY
+from duel import DUEL, capture_rating, RatingGoal, rival_rating, run_series
+from test_duel_session import LOBBY, open_profile
 
 
 def board(*values):
