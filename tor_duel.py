@@ -245,7 +245,12 @@ class Page:
             if deadline is not None and time.monotonic() >= deadline:
                 return False
             actions = []
-            elapsed = round((time.monotonic() - start)*1000)
+            # In handwriting mode a slow pointerUp round trip must not
+            # compress the beginning of the next stroke into a sudden jump.
+            if row.get("source") == "handwriting":
+                elapsed = round(stroke[0]["t"])
+            else:
+                elapsed = round((time.monotonic() - start)*1000)
             for i, point in enumerate(stroke):
                 delay = round(point["t"]) - elapsed
                 if delay > 0:

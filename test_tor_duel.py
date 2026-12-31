@@ -67,6 +67,22 @@ class TorDuelTest(unittest.TestCase):
             self.assertEqual(events[-1], dict(type="pointerUp", button=0))
             self.assertGreater(sum(e["type"] == "pointerMove" for e in events), 1)
 
+    def test_handwriting_preserves_pace_after_slow_stroke(self):
+        browser = Mock()
+        page = tor.Page(browser, "tab")
+        paper = Mock()
+        paper.bounding_box.return_value = dict(x=0, y=0, width=344, height=344)
+        row = dict(char="二", source="handwriting", speed=344,
+                   paths=[[[25, 30], [75, 30]], [[25, 70], [75, 70]]])
+        with patch("tor_duel.time.monotonic", side_effect=[0, 0, .8]):
+            self.assertTrue(page.draw_route(paper, row, deadline=9))
+        self.assertEqual(browser.call.call_count, 2)
+        for call in browser.call.call_args_list:
+            actions = call.kwargs["actions"][0]["actions"]
+            self.assertEqual(actions[0]["type"], "pointerMove")
+            self.assertEqual(actions[1]["type"], "pointerDown")
+            self.assertEqual(sum(a["duration"] for a in actions if a["type"] == "pause"), 500)
+
     def test_verify_then_lobby(self):
         browser = tor.Browser()
         browser.pages = [Mock(url=tor.CHECK)]

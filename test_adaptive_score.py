@@ -3,11 +3,14 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+from xml.etree.ElementTree import fromstring
 
-from adaptive_score import AdaptiveScore, box, shape_for_target
-from duel import DUEL, session
+from adaptive_score import AdaptiveScore, box, handwriting, load_handwriting, shape_for_target
+from duel import DUEL, play, session
+from handwriting_sheet import sheet, steps
+from tor_duel import Page
 from optimize_ki import samples
-from site_catalog import WINDOWS_CATALOG, route_id, validate
+from site_catalog import CHARS, WINDOWS_CATALOG, route_id, validate
 
 
 class AdaptiveTest(unittest.TestCase):
@@ -36,21 +39,73 @@ class AdaptiveTest(unittest.TestCase):
         with WINDOWS_CATALOG.open(encoding="utf8") as f:
             row = json.loads(next(f))
         original = route_id(row)
-        for target in [60, 65, 58, 90]:
+        for target in (60, 65, 58, 90, 99.95):
             result = shape_for_target(row, target)
             validate(result)
-            self.assertAlmostEqual(result["score"], target, delta=3)
-            self.assertNotEqual(box(result["paths"])[2:], box(row["paths"])[2:])
-            for before, after in zip(box(row["paths"])[:2], box(result["paths"])[:2]):
-                self.assertAlmostEqual(before, after, delta=.001)
-            self.assertNotEqual(result["bend"], 0)
+            if target <= 90:
+                self.assertAlmostEqual(result["score"], target, delta=3)
             self.assertNotEqual(route_id(result), original)
-            strokes = samples(result["paths"], result["speed"])["strokes"]
-            self.assertEqual(sum(map(len, strokes)), result["points"])
-            self.assertLessEqual(result["points"], 500)
-            self.assertLessEqual(result["seconds"], 9)
+            self.assertNotIn("bend", result)
+            self.assertEqual(result["source"], "handwriting")
             self.assertEqual(route_id(row), original)
-        self.assertIs(shape_for_target(row, 99.95), row)
+
+    def test_straight_axes_and_single_sweep(self):
+        rows = load_handwriting()
+        for target in (0, 58, 60, 65, 90, 99.95):
+            for c, count in zip("一二三十", (1, 2, 3, 2)):
+                result = shape_for_target(rows[c], target)
+                self.assertEqual(result["lines"], count)
+                for i, line in enumerate(result["paths"]):
+                    axis = int(c == "十" and i == 1)
+                    self.assertEqual(line[0][1-axis], line[-1][1-axis])
+                    self.assertTrue(all(a[axis] < b[axis] for a, b in zip(line, line[1:])))
+
+    def test_table_preserves_all_strokes_and_limits(self):
+        rows = load_handwriting()
+        self.assertEqual(set(rows), set(CHARS))
+        for c, row in rows.items():
+            result = shape_for_target(row, 60)
+            self.assertEqual(len(row["handwriting"][0]), result["lines"], c)
+            for coordinate in box(result["paths"])[:2]:
+                self.assertAlmostEqual(coordinate, 50, delta=.001, msg=c)
+            strokes = samples(result["paths"], result["speed"], char=c)["strokes"]
+            self.assertEqual(sum(map(len, strokes)), result["points"], c)
+            self.assertLessEqual(result["points"], 500, c)
+            self.assertLessEqual(result["seconds"], 9, c)
+            self.assertTrue(320 <= result["speed"] <= 570, c)
+
+    def test_legacy_table_rejected(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"old.json"
+            path.write_text(json.dumps({c: ["old-route", [[0, 60]]] for c in CHARS}))
+            with self.assertRaises(ValueError):
+                load_handwriting(path)
+        self.assertIsNone(handwriting("木", [[[0, 0], [10, 10]]]*81, 0))
+
+    def test_steps_match_mouse_presses(self):
+        rows = load_handwriting()
+        preview = fromstring(sheet(rows, "一木", [60, 65]))
+        self.assertEqual(len(preview.findall("{*}g")), 4)
+        guide = fromstring(steps(rows["木"], 60))
+        self.assertEqual(len(guide.findall(".//{*}circle")), 4)
+        for i, group in enumerate(guide.findall("{*}g")):
+            self.assertEqual(len(group.findall("{*}path")), i+1)
+
+    def test_tor_receives_handwriting_route(self):
+        page = Mock(spec=Page)
+        page.locator.return_value.is_visible.side_effect = [False, True]
+        page.locator.return_value.all_text_contents.return_value = []
+        report = dict(rounds=[], target=60)
+        rows = load_handwriting()
+        with patch("duel.current", return_value=dict(index=1, char="二", left=10)):
+            self.assertTrue(play(page, rows, report))
+        actual = page.draw_route.call_args.args[1]
+        entry, = report["rounds"]
+        self.assertEqual(actual["source"], "handwriting")
+        self.assertEqual(entry["strokes"], 2)
+        self.assertEqual(entry["hand_style"], actual["style"])
+        self.assertEqual(entry["route_id"], route_id(actual))
+        self.assertEqual(entry["predicted"], actual["score"])
 
     def test_series(self):
         page = Mock(url=DUEL)

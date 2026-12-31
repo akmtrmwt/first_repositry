@@ -8,7 +8,7 @@ from pathlib import Path
 
 from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout
 
-from adaptive_score import AdaptiveScore, shape_for_target, shape_scores
+from adaptive_score import AdaptiveScore, HAND_CATALOG, load_handwriting, shape_for_target
 from audit_duel import match_summary
 from draw import SITE, draw
 from duel_history import data_dir, history, new_match, save
@@ -86,11 +86,8 @@ def play(page, rows, report, timeout=180):
                 continue
             if "target" in report:
                 entry["target"] = report["target"]
-                entry["base_route_id"] = route_id(row)
                 row = shape_for_target(row, report["target"])
-                entry["bend"] = row.get("bend", 0)
-                if "calibration_id" in row:
-                    entry["calibration_id"] = row["calibration_id"]
+                entry.update(hand_style=row["style"], strokes=row["lines"], speed=row["speed"])
             entry["estimated"] = row["seconds"]
             if "score" in row:
                 entry["predicted"] = row["score"]
@@ -382,7 +379,7 @@ def main():
     modes.add_argument("--check", action="store_true", help="全国対戦画面の更新と確認のみ。申込なし")
     modes.add_argument("--stats", action="store_true", help="戦績を表示しCSVを再出力")
     parser.add_argument("--adaptive", action="store_true",
-                        help="字形を調整し、1字60点から直近3試合の2敗以上で+5点、3連勝で−2点")
+                        help="一筆ずつ一定速度で描き、1字60点から直近3試合の2敗以上で+5点、3連勝で−2点")
     parser.add_argument("--matches", type=int, help="--series の試合数上限（省略時は無制限）")
     parser.add_argument("--name", help="試合終了後に保存する月間ランキング名")
     parser.add_argument("--show", action="store_true")
@@ -416,12 +413,13 @@ def main():
         print("TOP100入賞歴は匿名でも無期限公開・取消不可。試合中の退出は負けになります。")
     show = args.show or args.series
     print("対戦ブラウザ Tor Browser（旧 Chromium のレートやログインは移行しません）")
-    catalog = args.catalog or duel_catalog()
-    rows = load_duel(catalog)
-    print("対戦用の描画経路", catalog, next(iter(rows.values()))["speed"], "px/秒")
+    catalog = args.catalog or (HAND_CATALOG if adaptive is not None else duel_catalog())
+    loader = load_handwriting if adaptive is not None else load_duel
+    rows = loader(catalog)
     if adaptive is not None:
-        shape_scores()  # Load before joining, outside the per-character clock.
-        print("字形調整モード（Windows用の予測点）")
+        print("手書き調整モード（各筆画を一度ずつ描画、Windows用の予測点）", catalog)
+    else:
+        print("対戦用の描画経路", catalog, next(iter(rows.values()))["speed"], "px/秒")
     try:
         context = open_profile()
         try:
@@ -436,7 +434,7 @@ def main():
                 def refresh_routes(_page):
                     # Load the complete catalog before replacing the last good snapshot.
                     try:
-                        latest = load_duel(catalog)
+                        latest = loader(catalog)
                     except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
                         print(f"描画経路を更新できません。前回の経路で続行します。{exc}", flush=True)
                         return

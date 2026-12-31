@@ -1,20 +1,49 @@
-"""Generate the per-character deformation table offline with rule 6 Windows references."""
+"""Measure single-pass handwriting against the Windows rule 6 references."""
 import argparse
 import base64
 import json
 import multiprocessing
 from pathlib import Path
 
+import numpy as np
 import joint_routes as joint
-from adaptive_score import deform
+from adaptive_score import handwriting
 from local_score import score
 from optimize_ki import samples
-from site_catalog import ROOT, WINDOWS_CATALOG, load_duel, route_id
+from site_catalog import ROOT, CHARS
+from site_routes import trace
 
 
 def init():
     joint.init(ROOT/"runs/model.woff2", ROOT/"runs/windows/refs.zip")
     joint.models["氏"] = json.loads((ROOT/"runs/inv990/custom.json").read_text(encoding="utf8"))
+
+
+def outline(char):
+    mask = np.array(joint.models[char]["pixels"]).reshape(128, 128)/255
+    lines = trace(mask, 1.6)
+    result = []
+    for line in lines:
+        x, y = line[0]
+        dx, dy = line[-1][0]-x, line[-1][1]-y
+        horizontal = abs(dx) > 3*abs(dy)
+        if (horizontal and dx < 0) or (not horizontal and dy < 0):
+            line.reverse()
+        result.append(line)
+    if char in "一二三十":
+        # Keep simple horizontal and vertical strokes on axis, with enough
+        # intermediate controls for a smooth arc rather than a sharp elbow.
+        axes = []
+        for line in result:
+            xs, ys = zip(*line)
+            horizontal = max(xs)-min(xs) > max(ys)-min(ys)
+            major, minor = (xs, ys) if horizontal else (ys, xs)
+            middle = (min(minor)+max(minor))/2
+            points = np.linspace(min(major), max(major), 9).round(3).tolist()
+            axes.append([[v, middle] if horizontal else [middle, v] for v in points])
+        return sorted(axes, key=lambda line: (line[0][0], line[0][1]) if char == "十"
+                      else (line[0][1], line[0][0]))
+    return sorted(result, key=lambda line: (line[0][1], line[0][0]))
 
 
 def measure(row):
@@ -30,121 +59,52 @@ def measure(row):
     return score(dict(char=char, duel_rules=6, ref=joint.models[char], path=path, wobble=wobble))["score"]
 
 
-def calibrate(row):
-    scores = {0: row["score"]}
+def calibrate(char):
+    lines = outline(char)
+    scores = {}
 
-    def probe(n):
-        bent = deform(row, n/1000)
-        if bent:
-            scores[n] = measure(bent)
+    def probe(style):
+        if style not in scores:
+            row = handwriting(char, lines, style)
+            if row:
+                scores[style] = measure(row)
 
-    for n in (22, 55, 105, 165, 230, 300, 380, 460, 570, 700, 900, 1200):
-        probe(n)
-    for target in (60, 60, 65, 58, 60, 65, 58, 70):
-        if min(abs(v-target) for v in scores.values()) < .35:
+    for style in (0, 350, 620, -620, 820, -820, 1000, -1000):
+        probe(style)
+    if not scores:
+        raise ValueError(f"{char} の経路が描画制限を超えました")
+    for target in (60, 60, 65, 58, 60, 65, 58, 70, 80, 90, 60):
+        if min(abs(s-target) for s in scores.values()) <= (1 if target <= 65 else 3):
             continue
-        items = sorted(scores.items())
-        choices = [(b-a, a, x, b, y) for (a, x), (b, y) in zip(items, items[1:])
-                   if (x-target)*(y-target) < 0 and b-a > 1]
-        if choices:
-            _, a, x, b, y = min(choices)
-            probe(round(a+(b-a)*max(.2, min(.8, (target-x)/(y-x)))))
-        else:
-            probe(-{60: 400, 58: 510, 65: 340, 70: 290}[target])
-    del scores[0]
-    return row["char"], [route_id(row), sorted(scores.items())]
-
-
-def refine(row, data):
-    # A crossing can disappear abruptly. If interpolation misses, try the
-    # opposite slant, then sample the bracket again in that direction.
-    identity, pairs = data
-    scores = dict(pairs)
-    if all(min((abs(v-t) for v in scores.values()), default=100) <= 1.25 for t in (60, 65, 58)):
-        return data
-
-    def probe(n):
-        if n in scores:
-            return
-        bent = deform(row, n/1000)
-        if bent:
-            scores[n] = measure(bent)
-
-    for n in (-140, -250, -370, -500, -670, -900):
-        probe(n)
-    for target in (60, 65, 58, 60, 65, 58, 60):
-        if min((abs(v-target) for v in scores.values()), default=100) <= .65:
-            continue
-        samples = sorted((-n, v) for n, v in scores.items() if n < 0)
-        ranges = [(abs(x-y), a, x, b, y) for (a, x), (b, y) in zip(samples, samples[1:])
-                  if (x-target)*(y-target) < 0 and b-a > 1]
-        if ranges:
-            _, a, x, b, y = min(ranges)
-            probe(-round(a+(b-a)*max(.2, min(.8, (target-x)/(y-x)))))
-    return [identity, sorted(scores.items())]
-
-
-def close_gaps(row, data):
-    identity, pairs = data
-    scores = dict(pairs)
-    for n in (195, -190, 260, -300, 340, -420, 420, -580, 510, 640, -800, 780, 1050):
-        if all(min((abs(v-t) for v in scores.values()), default=100) <= limit
-               for t, limit in ((60, 1.25), (65, 2), (58, 2))):
-            break
-        if n not in scores:
-            bent = deform(row, n/1000)
-            if bent:
-                scores[n] = measure(bent)
-    return [identity, sorted(scores.items())]
-
-
-def fill_extremes(row, data):
-    identity, pairs = data
-    scores = dict(pairs)
-    for target, tolerance in ((90, 5), (80, 5), (70, 4), (65, 2), (58, 2), (60, 1.25)):
-        if min((abs(v-target) for v in scores.values()), default=100) <= tolerance:
-            continue
-        # Interpolate on both slants. A sharp score discontinuity on one
-        # branch need not be present on the other.
-        for sign in (-1, 1):
-            branch = [(0, row["score"])]+sorted((abs(n), v) for n, v in scores.items() if n*sign > 0)
-            brackets = [(abs(y-x), a, x, b, y) for (a, x), (b, y) in zip(branch, branch[1:])
-                        if b-a > 2 and (x-target)*(y-target) < 0]
-            if brackets:
-                _, a, x, b, y = min(brackets)
+        choices = []
+        for sign in (1, -1):
+            branch = sorted((abs(k), s) for k, s in scores.items() if k*sign >= 0)
+            for (a, x), (b, y) in zip(branch, branch[1:]):
+                if b-a <= 1 or (x-target)*(y-target) > 0:
+                    continue
                 n = round(a+(b-a)*max(.2, min(.8, (target-x)/(y-x))))
-            else:
-                n = (100-target)*9
-            for k in (n, round(n*.83), round(n*1.17)):
-                if sign*k not in scores:
-                    bent = deform(row, sign*k/1000)
-                    if bent:
-                        scores[sign*k] = measure(bent)
-                if abs(scores.get(sign*k, 0)-target) <= tolerance:
-                    break
-            if min((abs(v-target) for v in scores.values()), default=100) <= tolerance:
-                break
-    return [identity, sorted(scores.items())]
+                choices.append((abs(x-y), a, sign*min(b-1, max(a+1, n))))
+        if choices:
+            probe(min(choices)[2])
+    return char, fill_gaps(char, [lines, sorted(scores.items())])
 
 
-def densify(row, data):
-    identity, pairs = data
+def fill_gaps(char, data):
+    """Try nearby proportions when a small change breaks a crossing."""
+    lines, pairs = data
     scores = dict(pairs)
-    for target, tolerance in ((90, 6), (80, 6), (70, 5), (58, 3), (65, 3), (60, 2)):
-        for n in range(35, 1000, 35):
-            if min((abs(v-target) for v in scores.values()), default=100) <= tolerance:
+    for target, tolerance in ((60, 1.25), (58, 2), (65, 2)):
+        for step in (30, -30, 75, -75, 135, -135, 12, -12):
+            nearest = min(sorted(scores), key=lambda n: abs(scores[n]-target))
+            if abs(scores[nearest]-target) <= tolerance:
                 break
-            for k in (n, -n):
-                if k not in scores:
-                    bent = deform(row, k/1000)
-                    if bent:
-                        scores[k] = measure(bent)
-    return [identity, sorted(scores.items())]
-
-
-def complete(row):
-    data = refine(row, calibrate(row)[1])
-    return row["char"], densify(row, fill_extremes(row, close_gaps(row, data)))
+            style = nearest+step
+            if style in scores or abs(style) > 1000:
+                continue
+            row = handwriting(char, lines, style)
+            if row:
+                scores[style] = measure(row)
+    return [lines, sorted(scores.items())]
 
 
 if __name__ == "__main__":
@@ -152,28 +112,27 @@ if __name__ == "__main__":
     parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument("--output", type=Path, default=ROOT/"profiles/shape-scores.json")
     args = parser.parse_args()
-    rows = load_duel(WINDOWS_CATALOG)
-    cache = ROOT/"runs/shape-table"
+    cache = ROOT/"runs/hand-cache-v2"
     cache.mkdir(exist_ok=True, parents=True)
     results = {}
     todo = []
-    for c, row in rows.items():
-        path = cache/(route_id(row)+".json")
+    for c in CHARS:
+        path = cache/(c+".json")
         if path.exists():
-            results[c] = json.loads(path.read_text())
+            results[c] = json.loads(path.read_text(encoding="utf8"))
         else:
-            todo.append(row)
+            todo.append(c)
     if todo:
         with multiprocessing.Pool(args.jobs, initializer=init) as pool:
-            for c, data in pool.imap_unordered(complete, todo):
+            for c, data in pool.imap_unordered(calibrate, todo):
                 results[c] = data
-                path = cache/(data[0]+".json")
+                path = cache/(c+".json")
                 tmp = path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(data))
+                tmp.write_text(json.dumps(data), encoding="utf8")
                 tmp.replace(path)
-                print(len(results), c, len(data[1]), min((abs(v-60) for n, v in data[1]), default=100), flush=True)
-    if not all(data[1] for data in results.values()):
-        raise ValueError([c for c, data in results.items() if not data[1]])
+                print(len(results), c, len(data[0]), min(abs(v-60) for n,v in data[1]), flush=True)
     lines = [json.dumps(c, ensure_ascii=False)+":"+json.dumps(results[c], separators=(",", ":"))
-             for c in rows]
-    args.output.write_text("{\n"+",\n".join(lines)+"\n}\n", encoding="utf8")
+             for c in CHARS]
+    tmp = args.output.with_suffix(".tmp")
+    tmp.write_text("{\n"+",\n".join(lines)+"\n}\n", encoding="utf8")
+    tmp.replace(args.output)
