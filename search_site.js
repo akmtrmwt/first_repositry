@@ -804,6 +804,8 @@
         }
         return win.lines;
     }
+    // Let the isolated-stroke search use exactly the same sampler and thinning rules.
+    if (typeof graph?.fitComponent === "function") return graph.fitComponent(samples, features);
     let best=evaluate(paths);
     if (splitStrokes) {
         // Standard splits share one endpoint. In overlap mode we can move the

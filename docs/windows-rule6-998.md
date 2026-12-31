@@ -230,3 +230,17 @@ python layout_fit.py --prepare --root runs/fine --library runs/fine.so --custom 
 g++ -O3 -std=c++17 -march=native -DBIMOJI_VARY_STROKES -DBIMOJI_FOCUS_ERRORS -shared -fPIC layout_fit.cpp -o runs/normal.so
 python layout_fit.py --prepare --root runs/normal --library runs/normal.so --custom runs/inv990/custom.json --workers 1 --goal 99.80 --margin .017 --steps 7800 --seed 754421 --project mixed --normal-brush --chars 百
 ```
+
+## 独立した点・短い払いの中心線を合わせる
+
+`component_fit.py` は、用紙内の独立した部分ごとに、複数の筆画をまとめて再構築する。128×128の固定線幅画像でインクが縦・横・斜めにつながる範囲を求め、手本と描画の両方で面積の55%以上が重なる部分を対応付ける。複数の部分にまたがる筆画は対象外。手本の中心線が2〜32画素で、現状と異なる部分だけ試す。
+
+候補探索中は文字全体の切り出し範囲と倍率を固定する。手本と描画の両方について、中心線上の不一致画素から相手の中心線までの距離を測り、違いが小さくなるように端点や途中の座標を動かす。最後に全筆画を合わせ、通常の自動サイズ調整を含むルール6で再採点する。全体の得点が改善し、入力数・画数・時間の制限にも収まった候補だけを作業フォルダに出力する。
+
+```bash
+python component_fit.py --chars 寸河迷 --goal 99.90 --root runs/isolated
+```
+
+配布フォント `runs/model.woff2`、Windowsのお手本 `runs/windows/refs.zip`、氏の補正用手本 `runs/inv990/custom.json` とオフライン描画用Chromiumを使う。入力の指定には `--catalog` を使う。実対戦も対戦用ファイルの書き換えも行わない。
+
+`3034e4d` 時点の「寸」は左側の点の中心線が約1画素ずれていた。8本の経路をまとめて調整して手本の13画素と一致させた結果、文字全体で99.79→99.86点、260→256入力、39→37画、推定3.916→3.787秒になった。
