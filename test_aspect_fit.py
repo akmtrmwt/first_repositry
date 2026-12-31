@@ -10,6 +10,17 @@ class AspectFitTest(unittest.TestCase):
         self.assertEqual(fit.target_bounds([173, 177], [173, 176]), [174, 177])
         self.assertEqual(fit.target_bounds([150, 172], [100, 100]), [172, 172])
 
+    def test_size_penalty_limits_perfect_centerline(self):
+        for side, cap in [(167, 99.82), (168, 99.89), (179, 99.95), (191, 99.85)]:
+            self.assertEqual(fit.placement_ceiling([side, side], [100, 100]), cap)
+
+    def test_nearest_reachable_crop(self):
+        ref = [100, 100]
+        self.assertEqual(fit.reachable_bounds([168, 168], ref, 99.90), [169, 169])
+        self.assertEqual(fit.reachable_bounds([168, 168], ref, 99.95), [170, 170])
+        self.assertEqual(fit.reachable_bounds([168, 168], ref, 99.89), [168, 168])
+        self.assertEqual(fit.reachable_bounds([191, 191], ref, 99.90), [190, 190])
+
     def setUp(self):
         self.row = dict(char="今", score=99.75, lines=11, points=263, paths=[[[5, 5], [25, 25]]])
         self.ref = dict(bounds=[180, 176])

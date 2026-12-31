@@ -1,10 +1,12 @@
 """Fit an integer crop to the Windows reference, then repair the thinned centerline."""
 import argparse
 import json
+import math
 from pathlib import Path
 
 import layout_fit as fit
 from auto_pass import check
+from local_score import placement
 from optimize_ki import samples
 from site_catalog import DUEL_SPEED, MAX_DUEL_STROKES, ROOT, WINDOWS_CATALOG, load, route_id
 
@@ -15,6 +17,26 @@ def target_bounds(actual, reference):
     """Keep the current longest side, matching the model's aspect to one pixel."""
     scale = max(actual) / max(reference)
     return [max(1, round(side * scale)) for side in reference]
+
+
+def placement_ceiling(bounds, reference):
+    """Maximum rule 6 score at this crop size, assuming perfect centering."""
+    target = [side * (256 - 2 * 256 * .15) / max(reference) for side in reference]
+    ratio = math.hypot(*bounds) / math.hypot(*target)
+    return placement(9995, (0, 0), ratio, side=max(bounds), rules=6) / 100
+
+
+def reachable_bounds(actual, reference, goal):
+    """Keep the nearest integer scale whose placement cap allows the goal."""
+    bounds = target_bounds(actual, reference)
+    if placement_ceiling(bounds, reference) >= goal:
+        return bounds
+    # Move toward the unpenalized reference size, preserving its aspect.
+    for side in sorted(range(1, 257), key=lambda n: abs(n - max(actual))):
+        candidate = target_bounds([side, side], reference)
+        if placement_ceiling(candidate, reference) >= goal:
+            return candidate
+    return bounds
 
 
 def rebalance(handle, row, candidates, goal, seed):
@@ -44,7 +66,7 @@ def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=82
     if row["score"] >= goal:
         return row
     actual = fit.render_path(handle, samples(row["paths"], DUEL_SPEED, char=char))["bounds"]
-    bounds = target_bounds(actual, reference["bounds"])
+    bounds = reachable_bounds(actual, reference["bounds"], goal)
     params = dict(char=char, paths=row["paths"], bounds=bounds, speed=DUEL_SPEED, cells=True,
                   timed=True, budget=True, pointLimit=500, strokeLimit=MAX_DUEL_STROKES,
                   limit=9, plateau=True, reuseCanvas=True, variant=seed, rounds=rounds)
