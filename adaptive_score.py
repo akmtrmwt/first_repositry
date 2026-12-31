@@ -1,10 +1,11 @@
 """Adjust the target per character for one series, without editing the catalog."""
 from collections import deque
-from math import ceil, floor, hypot, sqrt
+from functools import lru_cache
+import json
+import math
 
-from local_score import placement
 from optimize_ki import samples
-from site_catalog import TIMED_WIDTH, validate
+from site_catalog import CHARS, ROOT, route_length, validate
 
 
 class AdaptiveScore:
@@ -26,60 +27,93 @@ class AdaptiveScore:
                 self.target = max(0, self.target - 2)
 
 
-def axis_bounds(strokes, axis):
-    # Estimate the 256px ink bounds from raster.js quadratic extrema.
-    extrema = []
-    for stroke in strokes:
-        coords = [p[axis]*256 for p in stroke]
-        start = coords[0]
-        extrema.extend((start, coords[-1]))
-        for control, following in zip(coords[1:], coords[2:]):
-            end = (control+following)/2
-            if (control-start)*(control-end) > 0:
-                extrema.append(start+(control-start)**2/(2*control-start-end))
-            start = end
-    radius = 128*TIMED_WIDTH
-    return floor(min(extrema)-radius+.08), ceil(max(extrema)+radius-.08)
+def box(paths):
+    xs, ys = zip(*(p for line in paths for p in line))
+    return (max(xs)+min(xs))/2, (max(ys)+min(ys))/2, max(xs)-min(xs), max(ys)-min(ys)
 
 
-def shifted(row, target):
+def deform(row, amount):
+    # Bend strokes around the longer axis and vary their slant across the sheet.
+    lines = row["paths"]
+    cx, cy, w, h = box(lines)
+    radius = max(w, h)/2
+
+    def bend(x, y):
+        u, v = (x-cx)/radius, (y-cy)/radius
+        return (x+amount*radius*(v*.72+.42*u*v+.36*v*v),
+                y+amount*radius*(-u*.79+.47*u*u-.26*u*v))
+
+    bent = [[bend(x, y) for x, y in line] for line in lines]
+    bx, by, bw, bh = box(bent)
+    scale = min(math.hypot(w, h)/math.hypot(bw, bh),
+                (min(cx, 100-cx)-3)*2/bw if bw else 1,
+                (min(cy, 100-cy)-3)*2/bh if bh else 1)
+    paths = [[[round(cx+(x-bx)*scale, 5), round(cy+(y-by)*scale, 5)]
+              for x, y in line] for line in bent]
+    # Some optimized dots barely meet the input filter before deformation.
+    # Keep those strokes drawable even when the local curve compresses them.
+    for line in paths:
+        origin = line[0]
+        tip = max(line[1:], key=lambda p: math.dist(origin, p))
+        length = math.dist(origin, tip)
+        if length < .25:
+            if not length:
+                return None
+            tip[:] = [a+(b-a)*.251/length for a, b in zip(origin, tip)]
+    seconds = route_length(paths)/row["speed"]+.05*len(paths)
+    if seconds > 9:
+        return None
+    strokes = samples(paths, row["speed"], char=row["char"])["strokes"]
+    points = sum(map(len, strokes))
+    if points > 500:
+        # Remove redundant controls on nearly straight spans before retrying.
+        for _ in range(10):
+            options = sorted((math.dist(a, b)+math.dist(b, c)-math.dist(a, c), i, k)
+                             for i, line in enumerate(paths)
+                             for k, (a, b, c) in enumerate(zip(line, line[1:], line[2:]), 1))
+            drop = set()
+            for _, i, k in options:
+                if (i, k-1) not in drop and (i, k+1) not in drop:
+                    drop.add((i, k))
+                if len(drop) >= points-498:
+                    break
+            paths = [[p for k, p in enumerate(line) if (i, k) not in drop]
+                     for i, line in enumerate(paths)]
+            strokes = samples(paths, row["speed"], char=row["char"])["strokes"]
+            points = sum(map(len, strokes))
+            if points <= 500:
+                break
+        else:
+            return None
+        seconds = route_length(paths)/row["speed"]+.05*len(paths)
+    if any(len(stroke) < 2 for stroke in strokes):
+        return None
+    result = dict(row, paths=paths, seconds=round(seconds, 3), points=points)
+    try:
+        validate(result)
+    except ValueError:
+        return None
+    return result
+
+
+@lru_cache(maxsize=1)
+def shape_scores():
+    table = json.loads((ROOT/"profiles/shape-scores.json").read_text(encoding="utf8"))
+    if any(c not in table or not table[c][1] for c in CHARS):
+        raise ValueError("字形調整用の得点表が不完全です")
+    return table
+
+
+def shape_for_target(row, target):
+    """Reuse measured bend strengths, including after a catalog refresh."""
     if target >= row["score"]:
         return row
-    strokes = samples(row["paths"], row["speed"], char=row["char"])["strokes"]
-    bounds = [axis_bounds(strokes, a) for a in "xy"]
-    cx, cy = [(lo+hi)/2-128 for lo, hi in bounds]
-    # Keep brush and pointer inside the sheet, including rounded CSS positions.
-    limits = []
-    for (lo, hi), coords in zip(bounds, zip(*(p for line in row["paths"] for p in line))):
-        limits.append((max(2-lo, ceil(2-min(coords)*2.56)),
-                       min(254-hi, floor(254-max(coords)*2.56))))
-    cents = round(row["score"]*100)
-
-    def predict(x, y):
-        # Original score includes the size penalty. Translation preserves it.
-        return placement(cents, ((cx+x)/256, (cy+y)/256), 1, side=179, rules=6)/100
-
-    # Monotone radial loss. For each integer x inspect the two nearest y's
-    # on either side of the circle, clamped to the available margins.
-    low, high = 0, 256
-    for _ in range(14):
-        mid = (low+high)/2
-        if placement(cents, (mid/256, 0), 1, side=179, rules=6)/100 > target:
-            low = mid
-        else:
-            high = mid
-    (left, right), (top, bottom) = limits
-    best = (abs(row["score"]-target), 0, 0, 0)
-    for x in range(left, right+1):
-        dy = sqrt(max(0, high**2-(cx+x)**2))
-        for value in (-cy-dy, -cy+dy):
-            for y in {floor(value), ceil(value)}:
-                y = max(top, min(y, bottom))
-                best = min(best, (abs(predict(x, y)-target), hypot(x, y), x, y))
-    _, _, x, y = best
-    if not (x or y):
-        return row
-    paths = [[[a+x*100/256, b+y*100/256] for a, b in line] for line in row["paths"]]
-    result = dict(row, paths=paths, score=predict(x, y))
-    validate(result)
-    return result
+    source_id, choices = shape_scores()[row["char"]]
+    for strength, prediction in sorted(choices, key=lambda pair: abs(pair[1]-target)):
+        if abs(prediction-target) >= abs(row["score"]-target):
+            break
+        candidate = deform(row, strength/1000)
+        if candidate:
+            candidate.update(score=prediction, bend=strength/1000, calibration_id=source_id)
+            return candidate
+    return row

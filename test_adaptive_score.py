@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from adaptive_score import AdaptiveScore, shifted
+from adaptive_score import AdaptiveScore, box, shape_for_target
 from duel import DUEL, session
 from optimize_ki import samples
 from site_catalog import WINDOWS_CATALOG, route_id, validate
@@ -32,19 +32,25 @@ class AdaptiveTest(unittest.TestCase):
         self.assertEqual(state.target, 0)
         self.assertEqual(AdaptiveScore().target, 60)
 
-    def test_translation(self):
+    def test_shape(self):
         with WINDOWS_CATALOG.open(encoding="utf8") as f:
             row = json.loads(next(f))
         original = route_id(row)
         for target in [60, 65, 58, 90]:
-            result = shifted(row, target)
+            result = shape_for_target(row, target)
             validate(result)
-            self.assertAlmostEqual(result["score"], target, delta=.25)
+            self.assertAlmostEqual(result["score"], target, delta=3)
+            self.assertNotEqual(box(result["paths"])[2:], box(row["paths"])[2:])
+            for before, after in zip(box(row["paths"])[:2], box(result["paths"])[:2]):
+                self.assertAlmostEqual(before, after, delta=.001)
+            self.assertNotEqual(result["bend"], 0)
             self.assertNotEqual(route_id(result), original)
             strokes = samples(result["paths"], result["speed"])["strokes"]
-            self.assertEqual(sum(map(len, strokes)), row["points"])
+            self.assertEqual(sum(map(len, strokes)), result["points"])
+            self.assertLessEqual(result["points"], 500)
+            self.assertLessEqual(result["seconds"], 9)
             self.assertEqual(route_id(row), original)
-        self.assertIs(shifted(row, 99.95), row)
+        self.assertIs(shape_for_target(row, 99.95), row)
 
     def test_series(self):
         page = Mock(url=DUEL)
