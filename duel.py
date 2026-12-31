@@ -8,6 +8,7 @@ from pathlib import Path
 
 from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout
 
+from adaptive_score import AdaptiveScore, shifted
 from audit_duel import match_summary
 from draw import SITE, draw
 from duel_history import data_dir, history, new_match, save
@@ -83,6 +84,10 @@ def play(page, rows, report, timeout=180):
             if not row:
                 entry["status"] = "unsupported"
                 continue
+            if "target" in report:
+                entry["target"] = report["target"]
+                entry["base_route_id"] = route_id(row)
+                row = shifted(row, report["target"])
             entry["estimated"] = row["seconds"]
             if "score" in row:
                 entry["predicted"] = row["score"]
@@ -273,7 +278,7 @@ def set_name(page, name):
 
 
 def session(page, rows, root, *, series=False, show=False, name=None, rated=True,
-            matches=None, stopping=lambda: False, goal=None, before_match=None, after_match=None):
+            matches=None, stopping=lambda: False, goal=None, before_match=None, after_match=None, adaptive=None):
     page.set_default_timeout(8000)
     lobby(page, rated)
     if show:
@@ -290,6 +295,9 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
             before_match(page)
         folder = new_match(root)
         report = dict(start=datetime.now().astimezone().isoformat(), rated=rated, rounds=[])
+        if adaptive is not None:
+            report["target"] = adaptive.target
+            print(f"今回の目標 1字 {adaptive.target:.2f}点", flush=True)
         try:
             result = enter_match(page, rows, report, rated, stopping, goal)
             if result is None:
@@ -301,6 +309,11 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
             if goal and "match_rating" in report:
                 source = "試合中の表示" if report["rating_source"] == "live" else "結果の矢印左側"
                 print(f"判定用レート {report['match_rating']}（{source}）", flush=True)
+            if adaptive is not None:
+                adaptive.record(report["result"])
+                report["recent"] = list(adaptive.recent)
+                report["next_target"] = adaptive.target
+                print(f"直近 {'・'.join(adaptive.recent)} 次の目標 {adaptive.target:.2f}点", flush=True)
             save(folder, report)
             if after_match:
                 after_match(report)
@@ -340,7 +353,7 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
         lobby(page, rated)
 
 
-def run_series(page, rows, root, name, matches, goal=None, *, before_match=None, after_match=None):
+def run_series(page, rows, root, name, matches, goal=None, *, before_match=None, after_match=None, adaptive=None):
     stop = False
 
     def request_stop(signum, frame):
@@ -352,7 +365,7 @@ def run_series(page, rows, root, name, matches, goal=None, *, before_match=None,
     try:
         session(page, rows, root, series=True, show=True, name=name,
                 matches=matches, stopping=lambda: stop, goal=goal,
-                before_match=before_match, after_match=after_match)
+                before_match=before_match, after_match=after_match, adaptive=adaptive)
     finally:
         signal.signal(signal.SIGINT, previous)
 
@@ -365,6 +378,8 @@ def main():
     modes.add_argument("--practice-once", action="store_true", help="レートに影響しない練習対戦を1回")
     modes.add_argument("--check", action="store_true", help="全国対戦画面の更新と確認のみ。申込なし")
     modes.add_argument("--stats", action="store_true", help="戦績を表示しCSVを再出力")
+    parser.add_argument("--adaptive", action="store_true",
+                        help="1字60点から直近3試合の2敗以上で+5点、3連勝で−2点")
     parser.add_argument("--matches", type=int, help="--series の試合数上限（省略時は無制限）")
     parser.add_argument("--name", help="試合終了後に保存する月間ランキング名")
     parser.add_argument("--show", action="store_true")
@@ -373,6 +388,9 @@ def main():
     parser.add_argument("--wait-overtake", action="store_true", help="抜かれたら連戦し、上回ったら監視に戻る")
     parser.add_argument("--require-name", help="既存の月間ランキング名が一致する場合だけ連戦する")
     args = parser.parse_args()
+    if args.adaptive and not (args.series or args.practice_once):
+        parser.error("--adaptive は --series または --practice-once と併用してください")
+    adaptive = AdaptiveScore() if args.adaptive else None
     if args.until_above is not None and (not args.series or not args.until_above.strip()):
         parser.error("--until-above は --series と空でない相手名を指定してください")
     if args.wait_overtake and not args.until_above:
@@ -421,9 +439,9 @@ def main():
                         print("最新の描画経路を反映しました", catalog, flush=True)
 
                 return run_series(page, rows, root, args.name, args.matches, goal,
-                                  before_match=refresh_routes)
+                                  before_match=refresh_routes, adaptive=adaptive)
             session(page, rows, root, show=show, name=args.name,
-                    rated=not args.practice_once)
+                    rated=not args.practice_once, adaptive=adaptive)
         finally:
             context.close()
     except (TorError, PlaywrightTimeout, OSError) as exc:

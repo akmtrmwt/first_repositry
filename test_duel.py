@@ -19,7 +19,8 @@ class DuelTest(unittest.TestCase):
                            seconds=1, lines=1, score=99)
                 catalog.write_text(json.dumps(row), encoding="utf8")
 
-            def series(page, rows, *args, before_match):
+            def series(page, rows, *args, before_match, adaptive):
+                self.assertIsNone(adaptive)
                 before_match(page)
                 first = rows["木"]
                 write_route(30)
