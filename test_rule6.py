@@ -6,7 +6,10 @@ from pathlib import Path
 import shutil
 import unittest
 
+import numpy as np
 from playwright.sync_api import sync_playwright
+
+from skeleton import crossings
 
 from local_score import renderer
 from optimize_site import SEARCH
@@ -34,6 +37,19 @@ class Rule6Tests(unittest.TestCase):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
             handle = renderer(browser, Path(os.environ["BIMOJI_FONT"]))
+            # Exercise the same helper passed to the centerline repair hook.
+            pixels = np.zeros((128, 128), dtype=np.uint8)
+            pixels[48, 45:48] = [101, 102, 103]
+            expected = crossings((pixels / 255).astype(np.float32).astype(float))
+            self.assertEqual(expected.sum(), 3)
+            h = bind(handle, "央", refs["央"])
+            probe = """(render, pixels) => {
+                const search = (""" + SEARCH + """);
+                return search(render, {char:"央", paths:[], timed:true, cells:true,
+                    graph:{fitAspect:({crossings})=>Array.from(crossings(pixels))}});
+            }"""
+            self.assertEqual(h.evaluate(probe, pixels.ravel().tolist()), expected.tolist())
+            h.dispose()
             for c in "央貴柿住裏":
                 r = rows[c]
                 h = bind(handle, c, refs[c])

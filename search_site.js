@@ -45,7 +45,10 @@
         return result;
     }
     const ratio = (box,k)=>Math.max(.14,box[k]/Math.max(...box));
-    function crossings(pixels, threshold=102) {
+    function crossings(pixels) {
+        // local_score converts to float32 then back to float64 before the
+        // strict > .4 comparison. Byte 102 becomes 0.40000000596.
+        const threshold=102;
         const counts=new Int32Array(16);
         // The normalized raster has a blank margin on every edge.
         for (let i=128;i<size;i++) if (pixels[i]>=threshold) {

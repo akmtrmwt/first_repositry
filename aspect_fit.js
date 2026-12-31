@@ -28,13 +28,13 @@
             return {lines, errors, origin: path.origin, pixels: path.pixels};
         }
 
-        // The complete scorer counts alpha > .4, so byte 102 is excluded.
+        // Use the same crossing counts as the main search.
         // Preserve the exact skeleton while reducing horizontal and vertical
         // crossing differences beyond the rule-6 allowance.
         function repair(lines) {
-            const wanted = crossings(ref.pixels, 103);
+            const wanted = crossings(ref.pixels);
             function ratio(pixels) {
-                const counts = crossings(pixels, 103);
+                const counts = crossings(pixels);
                 let total = 0, delta = 0;
                 for (let i = 0; i < counts.length; i++) {
                     total += Math.max(counts[i], wanted[i]);
