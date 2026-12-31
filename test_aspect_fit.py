@@ -53,6 +53,33 @@ class AspectFitTest(unittest.TestCase):
         check.assert_called_with(self.handle, "今", ["fixed"])
         self.assertTrue(self.handle.evaluate.call_args.args[1]["repairCrossings"])
 
+    def test_rebalance_retries_distinct_lower_scoring_routes(self):
+        first = dict(self.row, paths=["a"], score=99.72)
+        second = dict(self.row, paths=["b"], score=99.66)
+        low = dict(self.row, paths=["c"], score=99.54)
+        winner = dict(second, score=99.92)
+        fit.fit.refine_projection.side_effect = [first, winner]
+        self.assertIs(fit.rebalance(self.handle, self.row, [low, second, first, first],
+                                    99.95, 123), winner)
+        calls = fit.fit.refine_projection.call_args_list
+        self.assertEqual([c.args[1] for c in calls], [first, second])
+        self.assertTrue(all(c.kwargs["passes"] == 5 for c in calls))
+
+    def test_rebalance_preserves_verified_gain_and_stops_at_goal(self):
+        improved = dict(self.row, score=99.83)
+        self.assertIs(fit.rebalance(self.handle, self.row, [improved], 99.90, 123), improved)
+        fit.fit.refine_projection.reset_mock()
+        self.assertIs(fit.rebalance(self.handle, self.row, [improved], 99.80, 123), improved)
+        fit.fit.refine_projection.assert_not_called()
+
+    @patch("aspect_fit.check")
+    def test_multi_start_only_uses_validated_candidates(self, check):
+        self.handle.evaluate.side_effect = [dict(start=4, remaining=1, lines=["bad"])]
+        check.return_value = None
+        self.assertIs(fit.refine(self.handle, self.row, self.ref, polish=0,
+                                 multi_start=True), self.row)
+        fit.fit.refine_projection.assert_not_called()
+
     def test_stop_at_goal(self):
         self.assertIs(fit.refine(self.handle, self.row, self.ref, goal=99.75), self.row)
         self.handle.evaluate.assert_not_called()

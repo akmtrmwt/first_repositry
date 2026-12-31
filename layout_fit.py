@@ -237,7 +237,7 @@ def refine_scale(handle, row, seed, steps, goal, loss, dense=False, *, wide=Fals
     return best
 
 
-def refine_projection(handle, row, seed, steps, goal, loss, mode):
+def refine_projection(handle, row, seed, steps, goal, loss, mode, *, passes=None):
     """Alternate directional edits with full-layout recovery, retaining verified gains."""
     best = current = row
     char = row["char"]
@@ -265,7 +265,7 @@ def refine_projection(handle, row, seed, steps, goal, loss, mode):
         current = trial
         if trial["score"] > best["score"]:
             best = trial
-    for k in range(21 if split else 19):
+    for k in range(passes if passes is not None else (21 if split else 19)):
         if best["score"] >= goal:
             break
         variant = seed + k*(12291 if split else 13479)

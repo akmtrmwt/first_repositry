@@ -17,7 +17,29 @@ def target_bounds(actual, reference):
     return [max(1, round(side * scale)) for side in reference]
 
 
-def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=826591):
+def rebalance(handle, row, candidates, goal, seed):
+    """Try two independent near-centerline routes, including temporary score dips."""
+    best = row
+    tried = []
+    for candidate in sorted(candidates, key=lambda r: r["score"], reverse=True):
+        if best["score"] >= goal or len(tried) >= 2:
+            break
+        if candidate["score"] > best["score"]:
+            best = candidate
+        if best["score"] >= goal:
+            break
+        if candidate["score"] < 99.30 or candidate["paths"] in tried:
+            continue
+        tried.append(candidate["paths"])
+        result = fit.refine_projection(handle, candidate, seed + ord(row["char"]),
+                                       1850, goal, .00055, "mixed", passes=5)
+        if result["score"] > best["score"]:
+            best = result
+    return best
+
+
+def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=826591,
+           *, multi_start=False):
     char = row["char"]
     if row["score"] >= goal:
         return row
@@ -68,6 +90,8 @@ def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=82
                 if best["score"] >= goal:
                     return best
     # After the pixel search, rebalance direction and mass on the 4x4 grid.
+    if multi_start:
+        return rebalance(handle, best, verified, goal, seed)
     if verified:
         source = max(verified, key=lambda r: r["score"])
         if source["score"] >= 96.6:
@@ -88,7 +112,13 @@ def main():
     parser.add_argument("--rounds", type=int, default=8800)
     parser.add_argument("--polish", type=int, default=4900)
     parser.add_argument("--seed", type=int, default=826591)
+    parser.add_argument("--multi-start", action="store_true",
+                        help="中心線の候補を最大2本、各5回の区画別探索で調整する")
+    parser.add_argument("--trial-dir", type=Path, action="append",
+                        help="保存済みの 文字.trial の lines を再採点し、区画別探索に使う（複数指定可）")
     args = parser.parse_args()
+    if args.trial_dir and not all(d.is_dir() for d in args.trial_dir):
+        parser.error("候補のディレクトリを確認してください")
     rows = load(args.catalog)
     if not args.chars or set(args.chars)-rows.keys() or not 0 < args.goal <= 99.95:
         parser.error("文字と目標点を確認してください")
@@ -104,7 +134,19 @@ def main():
             ref = fit.j.models[char]
             handle = fit.j.bind(fit.j.render, char, ref)
             try:
-                best = refine(handle, row, ref, args.goal, args.rounds, args.polish, args.seed)
+                if args.trial_dir:
+                    candidates = []
+                    for directory in args.trial_dir:
+                        path = directory / (char + ".trial")
+                        if path.is_file():
+                            lines = json.loads(path.read_text(encoding="utf8"))["lines"]
+                            candidate = check(handle, char, lines)
+                            if candidate:
+                                candidates.append(candidate)
+                    best = rebalance(handle, row, candidates, args.goal, args.seed)
+                else:
+                    best = refine(handle, row, ref, args.goal, args.rounds, args.polish,
+                                  args.seed, multi_start=args.multi_start)
             finally:
                 handle.dispose()
             print(char, row["score"], best["score"], flush=True)
@@ -118,6 +160,8 @@ def main():
                 if prior["row"]["score"] >= best["score"]:
                     continue
             tag = f"aspect-{args.seed}-{args.rounds}-{args.polish}"
+            if args.trial_dir or args.multi_start:
+                tag = f"rebalance-{'saved' if args.trial_dir else 'aspect'}-{args.seed}"
             state = dict(input=route_id(row), before=row["score"], row=best, stages=[tag])
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")
