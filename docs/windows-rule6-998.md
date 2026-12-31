@@ -218,3 +218,15 @@ python layout_fit.py --prepare --root runs/fine --library runs/fine.so --custom 
 濃度 115 以上かどうかが一致しない画素は 15 字合計で 66 個から 34 個に減った。
 外枠まで近似画像から求めると「土」の左端が 1 画素ずれるため、同じ条件で比較するには実描画の外枠を使う。
 画素の一致数だけでは採用を決めず、各経路を通常のルール 6 で再採点して改善があった場合だけ反映する。
+
+### 線の向きに合わせて調整する `--normal-brush`
+
+各入力点の前後から線の方向を求め、周辺の入力点をまとめて垂直方向に動かす。
+端点では線に沿って長さを調整する。6 回に 1 回は従来の移動候補も試す。
+このモードは 1/128 画素の筆先を使うため、`--fine-brush` は併用しない。
+同じ乱数シードで再開する場合も両モードの探索履歴は区別する。
+
+```bash
+g++ -O3 -std=c++17 -march=native -DBIMOJI_VARY_STROKES -DBIMOJI_FOCUS_ERRORS -shared -fPIC layout_fit.cpp -o runs/normal.so
+python layout_fit.py --prepare --root runs/normal --library runs/normal.so --custom runs/inv990/custom.json --workers 1 --goal 99.80 --margin .017 --steps 7800 --seed 754421 --project mixed --normal-brush --chars 百
+```

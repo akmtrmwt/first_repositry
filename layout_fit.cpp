@@ -319,7 +319,7 @@ struct Grid {
 static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
                                  Byte *stamps, double *args, double *target, int seed, int steps,
                                  double goal, double *out, int variants, bool centerFirst, bool focusCell = false,
-                                 bool project = false, bool mixMass = false, int bits = 5) {
+                                 bool project = false, bool mixMass = false, int bits = 5, bool normalMoves = false) {
     const bool paired = variants > 1;
 #ifdef BIMOJI_VARY_STROKES
     constexpr bool varied = true;
@@ -571,6 +571,38 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                 trial[k] = routes[i][k - 1] + chord * (.5 + randf() * .4);
                 trial[k - 1] = routes[i][k - 1] + offset * .33;
                 trial[k + 1] = routes[i][k + 1] - offset * .33;
+            }
+        }
+        if (normalMoves && step % 6 != 0) {
+            // Leave one ordinary edit in six. Otherwise move a short span
+            // across its tangent, or extend/retract a tip along the stroke.
+            trial = routes[i];
+            const int last = lengths[i] - 1;
+            const int radius = 1 + rng() % 4;
+            const int kind = (step + seed) % 5;
+            if (kind == 0) j = (rng() & 1) ? last : 0;
+            auto tangent = [&](int k) {
+                return routes[i][min(last, k + 1)] - routes[i][max(0, k - 1)];
+            };
+            Point center = tangent(j);
+            if (center.norm() < .05) continue;
+            center = center * (1. / center.norm());
+            const double strength = (.025 + randf() * randf() * (kind == 0 ? 2.4 : 1.12)) *
+                                    ((rng() & 1) ? -1 : 1);
+            const double drift = (randf() - .5) * .26;
+            for (int k = max(0, j - radius); k <= min(last, j + radius); k++) {
+                Point along = tangent(k);
+                along = along.norm() < .05 ? center : along * (1. / along.norm());
+                if (along.x * center.x + along.y * center.y < 0) along = along * (-1);
+                const Point normal{-along.y, along.x};
+                const double angle = 3.141592653589793 * (double(k - j) / (radius + 1.));
+                double w = .5 + .5 * cos(angle);
+                if (kind == 1) w = sin(angle);
+                if (kind == 2) w = k == j ? 1. : -.35 * w;
+                if (kind == 3) w = 1.;
+                Point move = kind == 0 ? along * strength + normal * drift
+                                       : normal * strength + along * drift;
+                trial[k] = routes[i][k] + move * w;
             }
         }
         if (any_of(trial.begin(), trial.end(),
@@ -951,4 +983,12 @@ extern "C" double fit_fine(int n, int *lengths, Point *paths, Byte *pixels, Byte
                            int project, int mixed) {
     return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
                     goal, out, variants, center, cell, project, mixed, 7);
+}
+
+extern "C" double fit_normal(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
+                           Byte *stamps, double *args, double *target, int seed, int steps,
+                           double goal, double *out, int variants, int center, int cell,
+                           int project, int mixed) {
+    return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
+                    goal, out, variants, center, cell, project, mixed, 7, true);
 }

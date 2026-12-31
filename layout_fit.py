@@ -21,7 +21,7 @@ from skeleton import compare_points, features, grid
 fine_fit = None
 
 
-def init(library, custom, fine_brush=False):
+def init(library, custom, fine_brush=False, normal_brush=False):
     global fine_fit
     global fit, center_fit, cell_fit, projection_fit, mixed_fit, recover_fit, stamps
     j.init(Path("runs/model.woff2"), Path("runs/windows/refs.zip"))
@@ -41,10 +41,12 @@ def init(library, custom, fine_brush=False):
             fn.restype = fit.restype
             fn.argtypes = fit.argtypes
     fine_fit = native.fit_fine if fine_brush else None
+    if normal_brush:
+        fine_fit = native.fit_normal
     if fine_fit is not None:
         fine_fit.restype = fit.restype
         fine_fit.argtypes = fit.argtypes + [ct.c_int]*4
-    stamps = brush_atlas(j.render, 128 if fine_brush else 32)
+    stamps = brush_atlas(j.render, 128 if fine_fit is not None else 32)
 
 
 def brush_atlas(render, n):
@@ -310,7 +312,7 @@ def improve(task):
     char = row["char"]
     tag = f"layout-v2-{seed}-{steps}-{goal}-{margin}-{paired}"
     if fine_fit is not None:
-        tag += "-fine-brush"
+        tag += "-normal-brush" if fine_fit.__name__ == "fit_normal" else "-fine-brush"
     if projection:
         tag += f"-projection-{projection}"
     if split:
@@ -506,8 +508,11 @@ def main():
                       help="Refine directional residuals, optionally splitting samples or control points")
     mode.add_argument("--restart-from", type=Path, metavar="CATALOG",
                       help="Rescore an alternate JSONL catalog and refine its coordinates for up to 14 rounds")
-    parser.add_argument("--fine-brush", action="store_true",
-                        help="Use 128 subpixel brush offsets per axis instead of 32")
+    brush = parser.add_mutually_exclusive_group()
+    brush.add_argument("--normal-brush", action="store_true",
+                       help="Use the fine brush and adjust points relative to the stroke direction")
+    brush.add_argument("--fine-brush", action="store_true",
+                       help="Use 128 subpixel brush offsets per axis instead of 32")
     parser.add_argument("--dense", action="store_true",
                         help="Move individual interpolated mouse positions along long segments")
     parser.add_argument("--chars", help="optional subset of the saved results")
@@ -519,6 +524,8 @@ def main():
         parser.error("Missing custom reference or layout library")
     if args.project and args.dense:
         parser.error("--project already alternates dense and ordinary controls")
+    if args.normal_brush and not hasattr(ct.CDLL(str(args.library.resolve())), "fit_normal"):
+        parser.error("Rebuild layout_fit.cpp for --normal-brush")
     if args.fine_brush and not hasattr(ct.CDLL(str(args.library.resolve())), "fit_fine"):
         parser.error("Rebuild layout_fit.cpp for --fine-brush")
     if args.prepare:
@@ -546,7 +553,7 @@ def main():
     if not work:
         return
     with multiprocessing.Pool(args.workers, initializer=init,
-                              initargs=(args.library, args.custom, args.fine_brush)) as pool:
+                              initargs=(args.library, args.custom, args.fine_brush, args.normal_brush)) as pool:
         for i, result in enumerate(pool.imap_unordered(improve, work), 1):
             print(i, *result, flush=True)
 

@@ -182,6 +182,28 @@ class LayoutTest(unittest.TestCase):
         with patch.object(fit, "stamps", coarse), self.assertRaises(ValueError):
             fit.propose(handle, row, 312797, 100, .0018, False)
 
+    def test_normal_brush_resume(self):
+        fit.init(Path(os.environ["BIMOJI_LAYOUT"]), Path(os.environ["BIMOJI_CUSTOM"]),
+                 normal_brush=True)
+        self.addCleanup(fit.j.pw.stop)
+        self.addCleanup(fit.j.browser.close)
+        self.addCleanup(setattr, fit, "fine_fit", None)
+        self.assertEqual(fit.stamps.shape, (128, 128, 10, 10))
+        row = load(WINDOWS_CATALOG)["百"]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"百.json"
+            prior = "layout-v2-754421-500-99.95-0-True-fine-brush"
+            path.write_text(json.dumps(dict(input=route_id(row), before=row["score"],
+                                            row=row, stages=[prior])), encoding="utf8")
+            task = (path, 754421, 500, 99.95, 0, True)
+            _, before, after = fit.improve(task)
+            self.assertGreaterEqual(after, before)
+            saved = path.read_bytes()
+            if before < 99.95:
+                self.assertEqual(json.loads(saved)["stages"], [prior, prior.replace("fine", "normal")])
+            self.assertEqual(fit.improve(task), ("百", after, after))
+            self.assertEqual(path.read_bytes(), saved)
+
     def test_candidate_transport(self):
         fit.init(Path(os.environ["BIMOJI_LAYOUT"]), Path(os.environ["BIMOJI_CUSTOM"]))
         self.addCleanup(fit.j.pw.stop)
