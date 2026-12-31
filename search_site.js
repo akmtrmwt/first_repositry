@@ -45,12 +45,12 @@
         return result;
     }
     const ratio = (box,k)=>Math.max(.14,box[k]/Math.max(...box));
-    function crossings(pixels) {
+    function crossings(pixels, threshold=102) {
         const counts=new Int32Array(16);
         // The normalized raster has a blank margin on every edge.
-        for (let i=128;i<size;i++) if (pixels[i]>=102) {
-            if (pixels[i-128]<102) counts[(i%128)>>4]++;
-            if (pixels[i-1]<102) counts[8+(i>>11)]++;
+        for (let i=128;i<size;i++) if (pixels[i]>=threshold) {
+            if (pixels[i-128]<threshold) counts[(i%128)>>4]++;
+            if (pixels[i-1]<threshold) counts[8+(i>>11)]++;
         }
         return counts;
     }
@@ -806,6 +806,8 @@
     }
     // Let the isolated-stroke search use exactly the same sampler and thinning rules.
     if (typeof graph?.fitComponent === "function") return graph.fitComponent(samples, features);
+    if (typeof graph?.fitAspect === "function")
+        return graph.fitAspect({ref, features, sampled, fits, validEdit, layers, crossings});
     let best=evaluate(paths);
     if (splitStrokes) {
         // Standard splits share one endpoint. In overlap mode we can move the

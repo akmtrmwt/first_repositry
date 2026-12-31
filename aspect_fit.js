@@ -1,0 +1,160 @@
+// Use the ordinary sampler and thinning rules on the entire glyph. Keep
+// candidates on one integer crop size while fitting the skeleton.
+(render, options) => {
+    const search = (/* SEARCH */);
+    const {char, paths, polish, variant, rounds, strokeLimit, bounds: [width, height]} = options;
+    return search(render, {...options, graph: {fitAspect}});
+
+    function fitAspect({ref, features, sampled, fits, validEdit, layers, crossings}) {
+        const gold = features(ref, null, true);
+        const target = new Uint8Array(128 * 128);
+        for (const p of gold) target[p] = 1;
+        let seed = variant;
+        const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+        const pick = items => items[Math.floor(rand() * items.length)];
+
+        function evaluate(lines) {
+            if (!fits(lines)) return null;
+            const {path, wobble} = render({char, strokes: lines.map(sampled), pathOnly: true, layers});
+            if (wobble > 0 || path.bounds[0] !== width || path.bounds[1] !== height) return null;
+            const active = features(path, null, true);
+            const hits = new Uint8Array(128 * 128);
+            const errors = [];
+            for (const p of active) {
+                hits[p] = 1;
+                if (!target[p]) errors.push(p);
+            }
+            for (const p of gold) if (!hits[p]) errors.push(p);
+            return {lines, errors, origin: path.origin, pixels: path.pixels};
+        }
+
+        // The complete scorer counts alpha > .4, so byte 102 is excluded.
+        // Preserve the exact skeleton while reducing horizontal and vertical
+        // crossing differences beyond the rule-6 allowance.
+        function repair(lines) {
+            const wanted = crossings(ref.pixels, 103);
+            function ratio(pixels) {
+                const counts = crossings(pixels, 103);
+                let total = 0, delta = 0;
+                for (let i = 0; i < counts.length; i++) {
+                    total += Math.max(counts[i], wanted[i]);
+                    delta += Math.abs(counts[i] - wanted[i]);
+                }
+                return delta / Math.max(1, total);
+            }
+            let current = evaluate(lines);
+            if (!current || current.errors.length) return null;
+            const start = ratio(current.pixels);
+            let value = start;
+            if (layers) layers.base = new Set(lines.map(sampled));
+            for (let t = 0; t < rounds && value > .119; t++) {
+                const next = current.lines.slice();
+                const i = Math.floor(rand() * next.length), line = next[i].slice();
+                if (line.length === 2 && t % 4 === 0 && next.length > 1) {
+                    next.splice(i, 1);
+                } else {
+                    const k = Math.floor(rand() * line.length);
+                    const span = t % 3 === 0 ? 0 : 1 + Math.floor(rand()*3);
+                    const d = .06 + rand()*rand()*1.4, angle = rand()*Math.PI*2;
+                    for (let j = Math.max(0, k-span); j <= Math.min(k+span, line.length-1); j++) {
+                        const f = 1 - Math.abs(k-j)/(span+1);
+                        line[j] = [line[j][0]+f*d*Math.cos(angle), line[j][1]+f*d*Math.sin(angle)];
+                    }
+                    if (!validEdit(line)) continue;
+                    next[i] = line;
+                }
+                const trial = evaluate(next);
+                if (!trial || trial.errors.length) continue;
+                const score = ratio(trial.pixels);
+                if (score > value) continue;
+                if (score === value && next.length === current.lines.length && rand() > .12) continue;
+                current = trial;
+                value = score;
+                if (layers) layers.base = new Set(next.map(sampled));
+            }
+            return value < start ? {lines: current.lines, start, ratio: value} : null;
+        }
+        if (options.repairCrossings) return repair(paths);
+
+        const actual = render({char, strokes: paths.map(sampled), pathOnly: true}).path;
+        const [w, h] = actual.bounds;
+        const [cx, cy] = actual.origin.map((v, i) => v + actual.bounds[i] / 2);
+        // Account for the brush diameter and half-pixel change in the crop
+        // center when moving between odd and even dimensions.
+        let best = polish ? evaluate(paths) : null;
+        if (w <= 7 || h <= 7) return null;
+        for (let t = 0; !polish && t < 180; t++) {
+            const dx = (width-w) % 2 * .5 + (rand()-.5)*.36;
+            const dy = (height-h) % 2 * .5 + (rand()-.5)*.36;
+            const sx = (width-7 + (rand()-.5)*1.3) / (w-7);
+            const sy = (height-7 + (rand()-.5)*1.3) / (h-7);
+            const lines = paths.map(line => line.map(([x, y]) => [
+                (cx + dx + (x*2.56-cx)*sx) / 2.56,
+                (cy + dy + (y*2.56-cy)*sy) / 2.56
+            ]));
+            if (!lines.every(validEdit)) continue;
+            const trial = evaluate(lines);
+            if (trial && (!best || trial.errors.length < best.errors.length)) best = trial;
+        }
+        if (!best) return null;
+        const start = best.errors.length;
+        let current = best;
+        if (layers) layers.base = new Set(best.lines.map(sampled));
+        const scale = Math.max(width, height) / 104;
+        for (let t = 0; t < rounds && best.errors.length; t++) {
+            const p = pick(current.errors);
+            const tx = (current.origin[0] + width/2 + ((p&127)-63.5)*scale) / 2.56;
+            const ty = (current.origin[1] + height/2 + ((p>>7)-63.5)*scale) / 2.56;
+            const lines = current.lines.slice();
+            const near = [];
+            for (let i = 0; i < lines.length; i++) {
+                for (let k = 0; k < lines[i].length; k++) {
+                    const [x, y] = lines[i][k];
+                    if ((tx-x)**2 + (ty-y)**2 < 13) near.push([i, k]);
+                }
+            }
+            if (!near.length) continue;
+            const [i, k] = pick(near);
+            const line = lines[i].slice();
+            const theta = rand() * Math.PI * 2, radius = .02 + rand()*rand()*1.38;
+            const dx = radius*Math.cos(theta), dy = radius*Math.sin(theta);
+            if (polish && t % 7 === 0 && lines.length === strokeLimit) {
+                // Move one existing touch when there is no room to add ink.
+                const at = pick(lines.map((l, j) => l.length === 2 ? j : -1).filter(j => j >= 0));
+                if (at === undefined) continue;
+                const x = tx + dx*1.75, y = ty + dy*1.75;
+                const touch = [[x, y], [x+.33, y+.1]];
+                if (!validEdit(touch)) continue;
+                lines[at] = touch;
+            } else if (t % 17 === 0 && lines.length < strokeLimit) {
+                const x = tx + dx*1.75, y = ty + dy*1.75;
+                const touch = [[x, y], [x+.33, y+.1]];
+                if (!validEdit(touch)) continue;
+                lines.push(touch);
+            } else if (t % 13 === 0 && line.length === 2 && lines.length > 1) {
+                lines.splice(i, 1);
+            } else {
+                const span = Math.floor(4 * rand());
+                for (let j = Math.max(0, k-span); j <= Math.min(k+span, line.length-1); j++) {
+                    const f = 1 - Math.abs(k-j)/(span+1);
+                    line[j] = [line[j][0] + f*dx, line[j][1] + f*dy];
+                }
+                if (!validEdit(line) || sampled(line).length < 2) continue;
+                lines[i] = line;
+            }
+            const next = evaluate(lines);
+            if (!next) continue;
+            // Periodically return to the best skeleton. The final route must
+            // still improve the complete score, including the variable ink.
+            const temp = (polish ? .39 : .75) * (1 - (t%1800)/1800);
+            const gain = current.errors.length - next.errors.length;
+            if (gain >= 0 || rand() < Math.exp(gain/temp)) {
+                current = next;
+                if (layers) layers.base = new Set(lines.map(sampled));
+                if (next.errors.length < best.errors.length) best = next;
+            }
+            if (t % 1800 === 1799) current = best;
+        }
+        return {start, remaining: best.errors.length, lines: best.lines};
+    }
+}

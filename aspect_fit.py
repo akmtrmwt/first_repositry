@@ -1,0 +1,131 @@
+"""Fit an integer crop to the Windows reference, then repair the thinned centerline."""
+import argparse
+import json
+from pathlib import Path
+
+import layout_fit as fit
+from auto_pass import check
+from optimize_ki import samples
+from site_catalog import DUEL_SPEED, MAX_DUEL_STROKES, ROOT, WINDOWS_CATALOG, load, route_id
+
+SCRIPT = (ROOT / "aspect_fit.js").read_text(encoding="utf8").replace("/* SEARCH */", fit.j.SEARCH)
+
+
+def target_bounds(actual, reference):
+    """Keep the current longest side, matching the model's aspect to one pixel."""
+    scale = max(actual) / max(reference)
+    return [max(1, round(side * scale)) for side in reference]
+
+
+def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=826591):
+    char = row["char"]
+    if row["score"] >= goal:
+        return row
+    actual = fit.render_path(handle, samples(row["paths"], DUEL_SPEED, char=char))["bounds"]
+    bounds = target_bounds(actual, reference["bounds"])
+    params = dict(char=char, paths=row["paths"], bounds=bounds, speed=DUEL_SPEED, cells=True,
+                  timed=True, budget=True, pointLimit=500, strokeLimit=MAX_DUEL_STROKES,
+                  limit=9, plateau=True, reuseCanvas=True, variant=seed, rounds=rounds)
+    # Leave room for short strokes. Only the final replay can replace the original.
+    if row["lines"] > 62 or row["points"] > 435:
+        compact = fit.rank_candidates(handle, dict(params, compact=True, deepCompact=True))
+        cut = check(handle, char, compact["paths"])
+        if cut and cut["score"] > row["score"] - .35:
+            params["paths"] = cut["paths"]
+    best = row
+    trial = handle.evaluate(SCRIPT, params)
+    if not trial:
+        return best
+    candidates = [trial]
+    if trial["remaining"] and polish:
+        extra = handle.evaluate(SCRIPT, dict(params, paths=trial["lines"], polish=True,
+                                             variant=(seed - 400532) % 2**31, rounds=polish))
+        if extra and extra["remaining"] < trial["remaining"]:
+            candidates.insert(0, extra)
+    verified = []
+    for proposal in candidates:
+        current = check(handle, char, proposal["lines"])
+        if current:
+            verified.append(current)
+            if current["score"] > best["score"]:
+                best = current
+        print(char, actual, bounds, proposal["start"], proposal["remaining"],
+              current and current["score"], flush=True)
+        if best["score"] >= goal:
+            return best
+        if not proposal["remaining"]:
+            repaired = handle.evaluate(SCRIPT, dict(params, paths=proposal["lines"],
+                                                    repairCrossings=True, rounds=3400,
+                                                    variant=(seed - 91680) % 2**31))
+            if repaired:
+                fixed = check(handle, char, repaired["lines"])
+                print(char, "crossings", repaired["start"], repaired["ratio"],
+                      fixed and fixed["score"], flush=True)
+                if fixed:
+                    verified.append(fixed)
+                    if fixed["score"] > best["score"]:
+                        best = fixed
+                if best["score"] >= goal:
+                    return best
+    # After the pixel search, rebalance direction and mass on the 4x4 grid.
+    if verified:
+        source = max(verified, key=lambda r: r["score"])
+        if source["score"] >= 96.6:
+            result = fit.refine_projection(handle, source, (seed - 88330) % 2**30, 7400, goal,
+                                           max(0, 1 - (goal+.02)/100), "mixed")
+            if result["score"] > best["score"]:
+                best = result
+    return best
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--catalog", type=Path, default=WINDOWS_CATALOG)
+    parser.add_argument("--library", type=Path, required=True)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--chars", required=True)
+    parser.add_argument("--goal", type=float, default=99.90)
+    parser.add_argument("--rounds", type=int, default=8800)
+    parser.add_argument("--polish", type=int, default=4900)
+    parser.add_argument("--seed", type=int, default=826591)
+    args = parser.parse_args()
+    rows = load(args.catalog)
+    if not args.chars or set(args.chars)-rows.keys() or not 0 < args.goal <= 99.95:
+        parser.error("文字と目標点を確認してください")
+    if args.rounds < 1 or args.polish < 0 or not 0 < args.seed < 2**31:
+        parser.error("探索回数と乱数シードを確認してください")
+    args.root.mkdir(parents=True, exist_ok=True)
+    fit.init(args.library, ROOT / "runs/inv990/custom.json", normal_brush=True)
+    try:
+        for char in dict.fromkeys(args.chars):
+            row = rows[char]
+            if row["score"] >= args.goal:
+                continue
+            ref = fit.j.models[char]
+            handle = fit.j.bind(fit.j.render, char, ref)
+            try:
+                best = refine(handle, row, ref, args.goal, args.rounds, args.polish, args.seed)
+            finally:
+                handle.dispose()
+            print(char, row["score"], best["score"], flush=True)
+            if best["score"] <= row["score"]:
+                continue
+            path = args.root / (char+".json")
+            if path.exists():
+                prior = json.loads(path.read_text(encoding="utf8"))
+                if prior["input"] != route_id(row):
+                    raise ValueError(f"{char} の元の経路が異なります")
+                if prior["row"]["score"] >= best["score"]:
+                    continue
+            tag = f"aspect-{args.seed}-{args.rounds}-{args.polish}"
+            state = dict(input=route_id(row), before=row["score"], row=best, stages=[tag])
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")
+            tmp.replace(path)
+    finally:
+        fit.j.browser.close()
+        fit.j.pw.stop()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,62 @@
+import unittest
+from unittest.mock import Mock, patch
+
+import aspect_fit as fit
+
+
+class AspectFitTest(unittest.TestCase):
+    def test_aspect_rounding(self):
+        self.assertEqual(fit.target_bounds([178, 173], [180, 176]), [178, 174])
+        self.assertEqual(fit.target_bounds([173, 177], [173, 176]), [174, 177])
+        self.assertEqual(fit.target_bounds([150, 172], [100, 100]), [172, 172])
+
+    def setUp(self):
+        self.row = dict(char="今", score=99.75, lines=11, points=263, paths=[[[5, 5], [25, 25]]])
+        self.ref = dict(bounds=[180, 176])
+        self.handle = Mock()
+        self.handle.evaluate.side_effect = [
+            dict(start=116, remaining=4, lines=["first"]),
+            dict(start=4, remaining=0, lines=["second"]),
+            None,
+        ]
+        for func, value in (("render_path", {"bounds": [178, 173]}), ("refine_projection", self.row)):
+            stub = patch.object(fit.fit, func, return_value=value)
+            stub.start()
+            self.addCleanup(stub.stop)
+
+    @patch("aspect_fit.check")
+    def test_second_pass_uses_raw_candidate_and_full_score(self, check):
+        winner = dict(self.row, score=99.95)
+        check.return_value = winner
+        self.assertIs(fit.refine(self.handle, self.row, self.ref), winner)
+        first, second = [call.args[1] for call in self.handle.evaluate.call_args_list]
+        self.assertEqual(first["bounds"], [178, 174])
+        self.assertEqual(second["paths"], ["first"])
+        self.assertEqual((second["pointLimit"], second["strokeLimit"], second["limit"]), (500, 80, 9))
+        check.assert_called_once_with(self.handle, "今", ["second"])
+
+    @patch("aspect_fit.check")
+    def test_reject_invalid_or_lower_score_despite_exact_centerline(self, check):
+        check.side_effect = [dict(self.row, score=98.15), None]
+        self.assertIs(fit.refine(self.handle, self.row, self.ref), self.row)
+        self.assertEqual(check.call_count, 2)
+
+    @patch("aspect_fit.check")
+    def test_repair_is_verified_when_centerline_already_matches(self, check):
+        self.handle.evaluate.side_effect = [
+            dict(start=117, remaining=0, lines=["exact"]),
+            dict(start=.138, ratio=.117, lines=["fixed"]),
+        ]
+        winner = dict(self.row, score=99.95)
+        check.side_effect = [dict(self.row, score=98.15), winner]
+        self.assertIs(fit.refine(self.handle, self.row, self.ref), winner)
+        check.assert_called_with(self.handle, "今", ["fixed"])
+        self.assertTrue(self.handle.evaluate.call_args.args[1]["repairCrossings"])
+
+    def test_stop_at_goal(self):
+        self.assertIs(fit.refine(self.handle, self.row, self.ref, goal=99.75), self.row)
+        self.handle.evaluate.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
