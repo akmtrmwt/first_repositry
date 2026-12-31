@@ -19,7 +19,7 @@ from skeleton import compare_points, features, grid
 
 
 def init(library, custom):
-    global fit, center_fit, cell_fit, projection_fit, recover_fit, stamps
+    global fit, center_fit, cell_fit, projection_fit, mixed_fit, recover_fit, stamps
     j.init(Path("runs/model.woff2"), Path("runs/windows/refs.zip"))
     j.models["氏"] = json.loads(custom.read_text(encoding="utf8"))
     native = ct.CDLL(str(library.resolve()))
@@ -31,7 +31,8 @@ def init(library, custom):
     cell_fit = getattr(native, "fit_worst_cell", None)
     projection_fit = getattr(native, "fit_projection", None)
     recover_fit = getattr(native, "fit_recover", None)
-    for fn in (center_fit, cell_fit, projection_fit, recover_fit):
+    mixed_fit = getattr(native, "fit_mixed_projection", None)
+    for fn in (center_fit, cell_fit, projection_fit, mixed_fit, recover_fit):
         if fn is not None:
             fn.restype = fit.restype
             fn.argtypes = fit.argtypes
@@ -85,7 +86,7 @@ def render_path(handle, data):
     }""", payload)
 
 
-def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False, project=False):
+def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False, project=False, mixed=False):
     validate(row)
     char = row["char"]
     data = samples(row["paths"], DUEL_SPEED, char=char)
@@ -125,7 +126,7 @@ def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False,
     buffers = (lengths, points, pixels, target, stamps, args, hist)
     search = center_fit if center else cell_fit if cell else fit
     if project:
-        search = projection_fit if cell else recover_fit
+        search = (mixed_fit if mixed else projection_fit) if cell else recover_fit
     if search is None:
         raise ValueError("Rebuild layout_fit.cpp for this search mode")
     search(len(lengths), *(z.ctypes.data for z in buffers), seed, steps, goal, stats.ctypes.data, variants)
@@ -213,7 +214,9 @@ def refine_projection(handle, row, seed, steps, goal, loss, mode):
     params = dict(char=char, speed=DUEL_SPEED, cells=True, timed=True, budget=True,
                   pointLimit=500, strokeLimit=MAX_DUEL_STROKES, reuseCanvas=True,
                   limit=9, plateau=True, goal=goal/100+.00005)
-    if mode != "direct":
+    split = mode in ("nodes", "expanded")
+    mixed = mode == "mixed"
+    if split:
         if row["lines"] > 68 or row["points"] > 458:
             compact = rank_candidates(handle, dict(params, paths=row["paths"], variant=seed,
                                                     compact=True, deepCompact=True))
@@ -232,21 +235,21 @@ def refine_projection(handle, row, seed, steps, goal, loss, mode):
         current = trial
         if trial["score"] > best["score"]:
             best = trial
-    for k in range(19 if mode == "direct" else 21):
+    for k in range(21 if split else 19):
         if best["score"] >= goal:
             break
-        variant = seed + k*(13479 if mode == "direct" else 12291)
+        variant = seed + k*(12291 if split else 13479)
         focus = k in (0, 1, 4, 5, 8, 9)
         lines = current["paths"]
         source = [subdivide(line) for line in lines] if k % 2 == 0 else lines
         proposals = propose(handle, dict(current, paths=source), variant,
                             min(steps, 5850) if focus else steps,
                             min(.00045, loss) if focus else loss, k % 3 != 2,
-                            cell=focus, project=True)
+                            cell=focus, project=True, mixed=mixed)
         if all(p == source for p in proposals):
             continue
         paths = rank_candidates(handle, dict(params, paths=source, variant=variant,
-                                              suggestions=proposals, projectAxis=focus))
+                                              suggestions=proposals, projectAxis=focus, mixMass=mixed))
         paths = [old if edit == expanded else edit for old, expanded, edit in
                  zip(lines, source, paths, strict=True)]
         if paths == lines:
@@ -469,7 +472,7 @@ def main():
                       help="Split long strokes into independent sections before refining them")
     mode.add_argument("--split-overlap", dest="split_first", action="store_const", const="overlap",
                       help="Try gaps and overlaps between the two ends of a split stroke")
-    mode.add_argument("--project", choices=("direct", "expanded", "nodes"),
+    mode.add_argument("--project", choices=("direct", "mixed", "expanded", "nodes"),
                       help="Refine directional residuals, optionally splitting samples or control points")
     mode.add_argument("--restart-from", type=Path, metavar="CATALOG",
                       help="Rescore an alternate JSONL catalog and refine its coordinates for up to 14 rounds")

@@ -1,5 +1,5 @@
 // Offline ranking proxy. Final acceptance always uses site_routes.measure.
-(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, projectAxis=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false, compact=false, deepCompact=false, splitStrokes=false, scaleSeeds=false}) => {
+(render, {char, paths, rounds, suggestions=null, centerFirst=false, worstCellFirst=false, projectAxis=false, mixMass=false, fine=false, restart=false, folds=null, goal=.973, timed=false, inspect=false, wide=false, variant=0, quick=false, inverse=false, guided=false, cells=false, budget=false, plateau=false, cause=null, joint=false, refine=false, redraw=false, rebuild=false, limit=7.3, speed=285, guides=null, coupled=false, balance=0, caps=false, diagonal=false, priority=null, pixelStep=0, residual=false, split=false, reuseCanvas=false, align=0, pointLimit=0, returnScore=false, diverse=false, graph=null, strokeLimit=0, fillGaps=false, repack=false, polish=false, joinGaps=false, compact=false, deepCompact=false, splitStrokes=false, scaleSeeds=false}) => {
     const model = render({char, mode: timed ? "timed" : "full", strokes:[[{x:.5,y:.5,width:.029}]]});
     const ref = model.ref;
     const rule6 = model.duel_rules===6;
@@ -314,6 +314,7 @@
     const projecting = projectAxis && ranking;
     const theta = (variant % 8) * Math.PI / 8;
     const ax = Math.cos(theta), ay = Math.sin(theta);
+    const side = Math.floor(variant / 3) % 3 - 1;
     let areaScore;
     function samples(line) {
         const points=[{x:line[0][0]/100,y:line[0][1]/100}];
@@ -624,10 +625,12 @@
                 .31*Math.hypot(grid[i]-target.grid[i],grid[i+1]-target.grid[i+1]);
             loss+=cell;
             if (projecting) {
-                worst+=.31*Math.abs(ax*(grid[i]-target.grid[i])+ay*(grid[i+1]-target.grid[i+1]));
+                const orientation=ax*(grid[i]-target.grid[i])+ay*(grid[i+1]-target.grid[i+1]);
+                worst+=mixMass ? Math.abs(.28*(grid[i+2]-target.grid[i+2])+.31*side*orientation)
+                               : .31*Math.abs(orientation);
             } else if (preferCell) worst=Math.max(worst,cell);
         }
-        if (projecting) loss=.23*loss+1.06*worst;
+        if (projecting) loss=mixMass ? .28*loss+.82*worst : .23*loss+1.06*worst;
         else loss+=4*worst;
         let extra=Math.max(0,parts.length-target.parts.length);
         if (timed) {
@@ -647,7 +650,7 @@
                 result.layoutLoss=loss;
                 // When the two losses tie, a strict maximum can block both
                 // edits. Briefly favor their mean before restoring the maximum.
-                loss=projecting ? loss+.17*disagreement : preferCenter ? .052*loss+.948*disagreement : Math.max(loss,disagreement)+(preferCell ? .32 : plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement)
+                loss=projecting ? loss+(mixMass ? .22 : .17)*disagreement : preferCenter ? .052*loss+.948*disagreement : Math.max(loss,disagreement)+(preferCell ? .32 : plateau ? 0 : quick ? .004 : .035)*Math.min(loss,disagreement)
                     -balance*Math.abs(loss-disagreement)/2;
             }
             if (original && !anchor) {

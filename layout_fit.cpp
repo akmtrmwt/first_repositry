@@ -316,7 +316,7 @@ struct Grid {
 static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
                                  Byte *stamps, double *args, double *target, int seed, int steps,
                                  double goal, double *out, int variants, bool centerFirst, bool focusCell = false,
-                                 bool project = false) {
+                                 bool project = false, bool mixMass = false) {
     const bool paired = variants > 1;
 #ifdef BIMOJI_VARY_STROKES
     constexpr bool varied = true;
@@ -421,6 +421,8 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
     // The double-angle orientation vectors are periodic over a half-turn.
     const double theta = (seed % 8) * 3.141592653589793 / 8;
     const double ax = cos(theta), ay = sin(theta);
+    // Cycle between mass alone and mass plus either sign of the projection.
+    const double side = (seed / 3) % 3 - 1;
     auto cost = [&](const Grid &g, double match) {
         double loss = g.loss(target, focusCell);
         // A temporary search objective. The final replay uses the ordinary score.
@@ -429,9 +431,16 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
             for (int t = 0; t < 48; t += 3) {
                 double u = g.v[t] / g.mass - target[t];
                 double v = g.v[t + 1] / g.mass - target[t + 1];
-                projected += .31 * fabs(ax * u + ay * v);
+                const double orientation = ax * u + ay * v;
+                if (mixMass) {
+                    const double mass = g.v[t + 2] / g.mass - target[t + 2];
+                    projected += fabs(.28 * mass + .31 * side * orientation);
+                } else {
+                    projected += .31 * fabs(orientation);
+                }
             }
-            loss = .23 * g.loss(target) + 1.06 * projected + .17 * g.mismatch;
+            loss = mixMass ? .28 * g.loss(target) + .82 * projected + .22 * g.mismatch
+                           : .23 * g.loss(target) + 1.06 * projected + .17 * g.mismatch;
         } else if (centerFirst && trackAgreement)
             loss = .052 * loss + .948 * g.mismatch;
         else
@@ -923,4 +932,10 @@ extern "C" double fit_recover(int n, int *lengths, Point *paths, Byte *pixels, B
                             double goal, double *out, int variants) {
     return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
                     goal, out, variants, false, false, true);
+}
+extern "C" double fit_mixed_projection(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
+                            Byte *stamps, double *args, double *target, int seed, int steps,
+                            double goal, double *out, int variants) {
+    return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
+                    goal, out, variants, false, true, true, true);
 }

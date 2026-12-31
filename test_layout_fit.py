@@ -105,6 +105,23 @@ class PrepareTest(unittest.TestCase):
             self.assertIs(fit.refine_projection(None, old, 123, 100, 99.8, .0018, "direct"), old)
             self.assertFalse(rank.call_args.args[1]["projectAxis"])
 
+    def test_mixed_projection_uses_full_score_for_acceptance(self):
+        old = dict(char="寸", paths=[[[3, 3], [9, 3]]], lines=1, points=4, score=99.75)
+        edit = [[[3, 3], [9, 4]]]
+        with patch.object(fit, "rank_candidates", return_value=edit) as rank, \
+                patch.object(fit, "check", return_value=None) as check, \
+                patch.object(fit, "propose", return_value=[edit]) as propose:
+            best = fit.refine_projection(None, old, 773323, 100, 99.8, .00183, "mixed")
+            self.assertIs(best, old)
+            self.assertEqual(propose.call_count, 19)
+            for i, call in enumerate(rank.call_args_list):
+                params = call.args[1]
+                self.assertNotIn("splitStrokes", params)
+                self.assertTrue(params["mixMass"])
+                self.assertTrue(propose.call_args_list[i].kwargs["mixed"])
+                self.assertEqual(params["projectAxis"], i in (0, 1, 4, 5, 8, 9))
+            check.assert_called_with(None, "寸", edit)
+
     def test_scale_seeds_keep_best_replay(self):
         old = dict(char="美", score=99.64, points=499, paths=[[[2, 2], [8, 8]]])
         with patch.object(fit, "rank_candidates") as rank, patch.object(fit, "check") as check, \

@@ -182,8 +182,11 @@ python audit_windows.py --goal 99.80
 | モード | 初期経路 | 最大反復数 |
 |---|---|---:|
 | `direct` | 現在の経路から始める | 19 |
+| `mixed` | 現在の経路から始め、方向に加えて線の量も調整する | 19 |
 | `expanded` | マウスの入力点に展開し、筆画の中央付近で分ける | 21 |
 | `nodes` | 元の制御点を使い、中央から両端へ分割位置を探す | 21 |
+
+`mixed` は、各区画の線の量の差に、選んだ方向のずれを足す、引く、または量の差だけを使う、という3通りの評価を切り替える。線の量と向きが同時に変わる候補も残せる。評価を変えるのは候補を選ぶ6回だけで、採用時には毎回同じ採点器で確認する。
 
 分割直後に得点が下がっても、下げ幅が0.19点以内なら調整を続ける。通常のルール6採点で元の得点を超えた経路だけを採用する。入力数・画数・所要時間の制限は共通。補間点の調整は隔回で行うため、`--dense` との併用は不要。
 
@@ -196,4 +199,5 @@ g++ -O3 -std=c++17 -march=native -DBIMOJI_VARY_STROKES -DBIMOJI_FOCUS_ERRORS -sh
 python layout_fit.py --prepare --root runs/project --library runs/projection.so --custom runs/inv990/custom.json --goal 99.80 --margin .017 --steps 8200 --seed 643274 --project nodes --chars 今
 python layout_fit.py --root runs/project --library runs/projection.so --custom runs/inv990/custom.json --goal 99.80 --margin .017 --steps 8200 --seed 961681 --project expanded --chars 仏
 python layout_fit.py --root runs/project --library runs/projection.so --custom runs/inv990/custom.json --goal 99.80 --margin .017 --steps 8200 --seed 953042 --project direct --chars 冷
+python layout_fit.py --root runs/project --library runs/projection.so --custom runs/inv990/custom.json --goal 99.80 --margin .017 --steps 7300 --seed 773323 --project mixed --chars 寸
 ```
