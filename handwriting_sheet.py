@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from adaptive_score import load_handwriting, shape_for_target
+from adaptive_score import INITIAL_TARGET, load_handwriting, shape_for_target
 from optimize_ki import samples
 
 
@@ -75,7 +75,7 @@ def steps(row, target):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chars", default="一二十木今教")
-    parser.add_argument("--targets", type=float, nargs="+", default=[60, 65, 90])
+    parser.add_argument("--targets", type=float, nargs="+", default=[INITIAL_TARGET, INITIAL_TARGET + 5, 90])
     parser.add_argument("--steps", action="store_true", help="1字・1目標の書き方を順番に表示")
     parser.add_argument("--output", type=Path, default=Path("handwriting.svg"))
     args = parser.parse_args()

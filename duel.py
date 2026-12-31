@@ -8,7 +8,7 @@ from pathlib import Path
 
 from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout
 
-from adaptive_score import AdaptiveScore, HAND_CATALOG, load_handwriting, shape_for_target
+from adaptive_score import AdaptiveScore, HAND_CATALOG, INITIAL_TARGET, load_handwriting, shape_for_target
 from audit_duel import match_summary
 from draw import SITE, draw
 from duel_history import data_dir, history, new_match, save
@@ -379,7 +379,7 @@ def main():
     modes.add_argument("--check", action="store_true", help="全国対戦画面の更新と確認のみ。申込なし")
     modes.add_argument("--stats", action="store_true", help="戦績を表示しCSVを再出力")
     parser.add_argument("--adaptive", action="store_true",
-                        help="一筆ずつ一定速度で描き、1字60点から直近3試合の2敗以上で+5点、3連勝で−2点")
+                        help=f"一筆ずつ一定速度で描き、1字{INITIAL_TARGET}点から直近3試合の2敗以上で+5点、3連勝で−2点")
     parser.add_argument("--matches", type=int, help="--series の試合数上限（省略時は無制限）")
     parser.add_argument("--name", help="試合終了後に保存する月間ランキング名")
     parser.add_argument("--show", action="store_true")

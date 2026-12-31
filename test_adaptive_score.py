@@ -18,28 +18,34 @@ class AdaptiveTest(unittest.TestCase):
         state = AdaptiveScore()
         for verdict, expected in zip(
                 ["負け", "負け", "対戦中止", "勝ち！", "負け", "勝ち！", "勝ち！", "勝ち！", "勝ち！"],
-                [60, 60, 60, 65, 70, 70, 70, 68, 66]):
+                [75, 75, 75, 80, 85, 85, 85, 83, 81]):
             state.record(verdict)
+            self.assertEqual(state.target, expected)
+
+    def test_first_three_wins(self):
+        state = AdaptiveScore()
+        for expected in [75, 75, 73]:
+            state.record("勝ち！")
             self.assertEqual(state.target, expected)
 
     def test_draw_and_bounds(self):
         state = AdaptiveScore()
         for result in ["負け", "引き分け", "不明", "負け"]:
             state.record(result)
-        self.assertEqual(state.target, 65)
+        self.assertEqual(state.target, 80)
         for _ in range(50):
             state.record("負け")
         self.assertEqual(state.target, 99.95)
         for _ in range(60):
             state.record("勝ち！")
         self.assertEqual(state.target, 0)
-        self.assertEqual(AdaptiveScore().target, 60)
+        self.assertEqual(AdaptiveScore().target, 75)
 
     def test_shape(self):
         with WINDOWS_CATALOG.open(encoding="utf8") as f:
             row = json.loads(next(f))
         original = route_id(row)
-        for target in (60, 65, 58, 90, 99.95):
+        for target in (60, 65, 58, 75, 90, 99.95):
             result = shape_for_target(row, target)
             validate(result)
             if target <= 90:
@@ -51,7 +57,7 @@ class AdaptiveTest(unittest.TestCase):
 
     def test_straight_axes_and_single_sweep(self):
         rows = load_handwriting()
-        for target in (0, 58, 60, 65, 90, 99.95):
+        for target in (0, 58, 60, 65, 73, 75, 80, 90, 99.95):
             for c, count in zip("一二三十", (1, 2, 3, 2)):
                 result = shape_for_target(rows[c], target)
                 self.assertEqual(result["lines"], count)
@@ -64,7 +70,7 @@ class AdaptiveTest(unittest.TestCase):
         rows = load_handwriting()
         self.assertEqual(set(rows), set(CHARS))
         for c, row in rows.items():
-            result = shape_for_target(row, 60)
+            result = shape_for_target(row, AdaptiveScore().target)
             self.assertEqual(len(row["handwriting"][0]), result["lines"], c)
             for coordinate in box(result["paths"])[:2]:
                 self.assertAlmostEqual(coordinate, 50, delta=.001, msg=c)
@@ -95,7 +101,7 @@ class AdaptiveTest(unittest.TestCase):
         page = Mock(spec=Page)
         page.locator.return_value.is_visible.side_effect = [False, True]
         page.locator.return_value.all_text_contents.return_value = []
-        report = dict(rounds=[], target=60)
+        report = dict(rounds=[], target=AdaptiveScore().target)
         rows = load_handwriting()
         with patch("duel.current", return_value=dict(index=1, char="二", left=10)):
             self.assertTrue(play(page, rows, report))
@@ -119,6 +125,6 @@ class AdaptiveTest(unittest.TestCase):
 
         with TemporaryDirectory() as temp, patch("duel.lobby"), patch("duel.enter_match", match):
             session(page, {}, Path(temp), series=True, matches=4, adaptive=AdaptiveScore())
-            self.assertEqual(targets, [60, 60, 60, 65])
+            self.assertEqual(targets, [75, 75, 75, 80])
             last = sorted(Path(temp).glob("matches/*/result.json"))[-1]
-            self.assertEqual(json.loads(last.read_text(encoding="utf8"))["next_target"], 65)
+            self.assertEqual(json.loads(last.read_text(encoding="utf8"))["next_target"], 80)

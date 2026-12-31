@@ -1,6 +1,6 @@
 # 勝敗に合わせて目標点を変える連戦
 
-Tor Browser の接続を確認してから、まず練習対戦で1字60点の描画を試せます。
+Tor Browser の接続を確認してから、まず練習対戦で1字75点の描画を試せます。
 
 ```powershell
 python duel.py --check
@@ -13,16 +13,16 @@ python duel.py --practice-once --show --adaptive
 python duel.py --series --adaptive --matches 5
 ```
 
-- 起動ごとに1字60点（5字で300点）から始めます。1試合中の目標は固定です。
+- 起動ごとに1字75点（5字で375点）から始めます。1試合中の目標は固定です。
 - 3試合目の終了から毎回、直近3試合で2敗以上なら次の目標を5点上げ、3勝なら2点下げます。引き分けは1試合として数え、中止や判定不明の結果は除外します。
-- 例えば負・勝・負・負なら、4試合目は65点、5試合目は70点です。調整後も直近の結果を引き継ぎます。
+- 例えば負・勝・負・負なら、4試合目は80点、5試合目は85点です。調整後も直近の結果を引き継ぎます。
 - 目標の範囲は0〜99.95点です。各文字で実現できる得点は異なり、候補が少ない点数帯では目標から離れることがあります。
 - 各試合の `result.json` に目標、直近の結果、次の目標を保存します。文字ごとに経路ID、予測点、字形（`hand_style`）、マウスを押す回数（`strokes`）、指定速度（`speed`）を記録します。
 - `--matches` を省略すると連戦を続けます。Ctrl+C で次の申込を止めます。`--adaptive` を外せば通常の高得点経路を使います。
 
 ## 手でまねできる書き方
 
-![一・二・十・木・今・教を目標60点、65点、90点で書いた例](handwriting.svg)
+![一・二・十・木・今・教を目標75点、80点、90点で書いた例](handwriting.svg)
 
 お手本の中心線から抽出した線を、それぞれ一度ずつなぞります。例えば「一」は左から右へ一度だけ引き、両端の高さをそろえたまま中央を少し丸めます。「二」では上下の線の長さや間隔も変えます。文字全体の中心は用紙の中央に固定し、回転させません。複雑な字は交差点で線を分ける場合があり、マウスを押す回数や順序は教科書の画数や筆順とは異なります。
 
@@ -33,7 +33,7 @@ python duel.py --series --adaptive --matches 5
 ## 対戦せずに見本を作る
 
 ```powershell
-python handwriting_sheet.py --chars 一木今生教 --targets 60 65 90 --output handwriting.svg
+python handwriting_sheet.py --chars 一木今生教 --targets 75 80 90 --output handwriting.svg
 ```
 
 見本には実際のマウス入力用の座標を使い、採点時の線幅で表示します。
@@ -41,7 +41,7 @@ python handwriting_sheet.py --chars 一木今生教 --targets 60 65 90 --output 
 1本ずつ練習するときは `--steps` で文字と目標点を1つずつ指定します。丸が書き始め、緑が今回引く線、灰色がすでに書いた線です。
 
 ```powershell
-python handwriting_sheet.py --steps --chars 木 --targets 60 --output steps.svg
+python handwriting_sheet.py --steps --chars 木 --targets 75 --output steps.svg
 ```
 
 ![木を4回に分けて書く手順](handwriting-steps.svg)

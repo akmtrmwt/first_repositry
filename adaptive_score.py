@@ -8,9 +8,12 @@ from optimize_ki import samples
 from site_catalog import CHARS, DUEL_SPEED, MAX_DUEL_STROKES, ROOT, route_length, validate
 
 
+INITIAL_TARGET = 75
+
+
 class AdaptiveScore:
     def __init__(self):
-        self.target = 60
+        self.target = INITIAL_TARGET
         self.recent = deque(maxlen=3)
 
     def record(self, verdict):
