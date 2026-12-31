@@ -201,3 +201,20 @@ python layout_fit.py --root runs/project --library runs/projection.so --custom r
 python layout_fit.py --root runs/project --library runs/projection.so --custom runs/inv990/custom.json --goal 99.80 --margin .017 --steps 8200 --seed 953042 --project direct --chars 冷
 python layout_fit.py --root runs/project --library runs/projection.so --custom runs/inv990/custom.json --goal 99.80 --margin .017 --steps 7300 --seed 773323 --project mixed --chars 寸
 ```
+
+### 筆先の位置を細かく近似する `--fine-brush`
+
+C++ で候補を探すときの筆先の座標を、通常の 1/32 画素刻みから 1/128 画素刻みに切り替える。
+Chromium で事前に描いた直径 7.424 画素の円の濃度を使う。筆幅、入力間隔、速度、採点用のお手本は変えない。
+筆先の表はワーカーごとに約 1.56 MiB を使う。従来のライブラリでこのオプションを使う場合は再ビルドする。
+
+```bash
+g++ -O3 -std=c++17 -march=native -DBIMOJI_VARY_STROKES -DBIMOJI_FOCUS_ERRORS -shared -fPIC layout_fit.cpp -o runs/fine.so
+python layout_fit.py --prepare --root runs/fine --library runs/fine.so --custom runs/inv990/custom.json --workers 1 --goal 99.80 --margin .017 --steps 8600 --seed 312797 --project direct --fine-brush --chars 今
+```
+
+`f0da349` の「今教迷土寸口百自美仏辛羊在年心」で、同じ筆先座標を使って描いた画像を Chromium の描画と比較した。
+各筆画の濃度を合成し、Chromium の実描画から得た外枠で 128×128 に正規化すると、
+濃度 115 以上かどうかが一致しない画素は 15 字合計で 66 個から 34 個に減った。
+外枠まで近似画像から求めると「土」の左端が 1 画素ずれるため、同じ条件で比較するには実描画の外枠を使う。
+画素の一致数だけでは採用を決めず、各経路を通常のルール 6 で再採点して改善があった場合だけ反映する。

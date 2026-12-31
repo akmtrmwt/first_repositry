@@ -161,6 +161,27 @@ class PrepareTest(unittest.TestCase):
 @unittest.skipUnless(os.getenv("BIMOJI_LAYOUT") and os.getenv("BIMOJI_CUSTOM"),
                      "requires the compiled layout library and local Windows references")
 class LayoutTest(unittest.TestCase):
+    def test_fine_brush(self):
+        fit.init(Path(os.environ["BIMOJI_LAYOUT"]), Path(os.environ["BIMOJI_CUSTOM"]), True)
+        self.addCleanup(fit.j.pw.stop)
+        self.addCleanup(fit.j.browser.close)
+        self.addCleanup(setattr, fit, "fine_fit", None)
+        coarse = fit.brush_atlas(fit.j.render, 32)
+        self.assertEqual(fit.stamps.shape, (128, 128, 10, 10))
+        self.assertTrue(fit.stamps.flags.c_contiguous)
+        self.assertTrue(fit.np.array_equal(coarse, fit.stamps[::4, ::4]))
+        self.assertFalse(fit.np.array_equal(coarse, fit.stamps[1::4, 1::4]))
+        row = load(WINDOWS_CATALOG)["今"]
+        handle = fit.j.bind(fit.j.render, "今", fit.j.models["今"])
+        self.addCleanup(handle.dispose)
+        for mode in ({}, dict(center=True), dict(project=True, cell=True, mixed=True)):
+            proposals = fit.propose(handle, row, 312797, 450, .0018, True, **mode)
+            self.assertEqual(len(proposals), 4)
+            for lines in proposals:
+                self.assertEqual(list(map(len, lines)), list(map(len, row["paths"])))
+        with patch.object(fit, "stamps", coarse), self.assertRaises(ValueError):
+            fit.propose(handle, row, 312797, 100, .0018, False)
+
     def test_candidate_transport(self):
         fit.init(Path(os.environ["BIMOJI_LAYOUT"]), Path(os.environ["BIMOJI_CUSTOM"]))
         self.addCleanup(fit.j.pw.stop)

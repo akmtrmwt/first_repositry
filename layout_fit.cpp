@@ -21,6 +21,7 @@ struct Point {
 };
 using Line = vector<Point>;
 const Byte *dots;
+static int stampBits;
 struct Box {
     int x = 256, y = 256, r = -1, b = -1;
     void add(int u, int v) {
@@ -50,12 +51,14 @@ struct Ink {
         box = Box();
     }
     void dab(Point p) {
-        int a = lround(p.x * 32), b = lround(p.y * 32), x = (a >> 5) - 4, y = (b >> 5) - 4;
+        const int n = 1 << stampBits;
+        int a = lround(p.x * n), b = lround(p.y * n);
+        int x = (a >> stampBits) - 4, y = (b >> stampBits) - 4;
         if (x < 0 || x > 246 || y < 0 || y > 246)
             return;
         box.add(x, y);
         box.add(x + 9, y + 9);
-        const Byte *d = dots + ((b & 31) * 32 + (a & 31)) * 100;
+        const Byte *d = dots + ((b & (n - 1)) * n + (a & (n - 1))) * 100;
         for (int j = 0; j < 10; j++) {
             Byte *row = &data[(y + j) * 256 + x];
             for (int k = 0; k < 10; k++) {
@@ -316,7 +319,7 @@ struct Grid {
 static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
                                  Byte *stamps, double *args, double *target, int seed, int steps,
                                  double goal, double *out, int variants, bool centerFirst, bool focusCell = false,
-                                 bool project = false, bool mixMass = false) {
+                                 bool project = false, bool mixMass = false, int bits = 5) {
     const bool paired = variants > 1;
 #ifdef BIMOJI_VARY_STROKES
     constexpr bool varied = true;
@@ -334,6 +337,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
     sx = args[0];
     sy = args[1];
     dots = stamps;
+    stampBits = bits;
     mt19937 rng(seed);
     auto randf = [&]() { return rng() / 4294967296.; };
     vector<Ink> lines(n);
@@ -938,4 +942,13 @@ extern "C" double fit_mixed_projection(int n, int *lengths, Point *paths, Byte *
                             double goal, double *out, int variants) {
     return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
                     goal, out, variants, false, true, true, true);
+}
+
+// Keep all previous entry points on the 32x32 atlas, even for older callers.
+extern "C" double fit_fine(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
+                           Byte *stamps, double *args, double *target, int seed, int steps,
+                           double goal, double *out, int variants, int center, int cell,
+                           int project, int mixed) {
+    return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
+                    goal, out, variants, center, cell, project, mixed, 7);
 }

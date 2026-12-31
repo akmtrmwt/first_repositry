@@ -18,7 +18,11 @@ from site_catalog import DUEL_SPEED, MAX_DUEL_STROKES, WINDOWS_CATALOG, load, ro
 from skeleton import compare_points, features, grid
 
 
-def init(library, custom):
+fine_fit = None
+
+
+def init(library, custom, fine_brush=False):
+    global fine_fit
     global fit, center_fit, cell_fit, projection_fit, mixed_fit, recover_fit, stamps
     j.init(Path("runs/model.woff2"), Path("runs/windows/refs.zip"))
     j.models["氏"] = json.loads(custom.read_text(encoding="utf8"))
@@ -36,19 +40,37 @@ def init(library, custom):
         if fn is not None:
             fn.restype = fit.restype
             fn.argtypes = fit.argtypes
-    # A 32 x 32 atlas of the Chromium brush at fractional pixel positions.
-    dots = j.render.evaluate("""() => {
-        const c=new OffscreenCanvas(320,320).getContext('2d');
-        for(let y=0;y<32;y++) for(let x=0;x<32;x++){
-            c.beginPath();
-            c.arc(10*x+4+x/32,10*y+4+y/32,3.712,0,2*Math.PI);
-            c.fill();
+    fine_fit = native.fit_fine if fine_brush else None
+    if fine_fit is not None:
+        fine_fit.restype = fit.restype
+        fine_fit.argtypes = fit.argtypes + [ct.c_int]*4
+    stamps = brush_atlas(j.render, 128 if fine_brush else 32)
+
+
+def brush_atlas(render, n):
+    """Chromium stamps at n fractional offsets per pixel in both directions."""
+    if n not in (32, 128):
+        raise ValueError("Unsupported brush resolution")
+    # Encode 1024 stamps at a time to stay within the JS argument limit.
+    blocks = render.evaluate("""(_, n) => {
+        const rows=1024/n, blocks=[];
+        const c=new OffscreenCanvas(10*n,10*rows).getContext('2d');
+        for(let start=0;start<n;start+=rows){
+            c.clearRect(0,0,10*n,10*rows);
+            for(let y=0;y<rows;y++) for(let x=0;x<n;x++){
+                c.beginPath();
+                c.arc(10*x+4+x/n,10*y+4+(start+y)/n,3.712,0,2*Math.PI);
+                c.fill();
+            }
+            const a=c.getImageData(0,0,10*n,10*rows).data;
+            const alpha=new Uint8Array(102400).map((v,i)=>a[4*i+3]);
+            blocks.push(btoa(String.fromCharCode(...alpha)));
         }
-        const a=c.getImageData(0,0,320,320).data;
-        return btoa(String.fromCharCode(...new Uint8Array(102400).map((v,i)=>a[4*i+3])));
-    }""")
-    atlas = np.frombuffer(base64.b64decode(dots), dtype=np.uint8).reshape(32, 10, 32, 10)
-    stamps = atlas.transpose(0, 2, 1, 3).copy()
+        return blocks;
+    }""", n)
+    raw = b"".join(base64.b64decode(block, validate=True) for block in blocks)
+    atlas = np.frombuffer(raw, dtype=np.uint8).reshape(n, 10, n, 10)
+    return atlas.transpose(0, 2, 1, 3).copy()
 
 
 def area_gradient(ref, image):
@@ -127,9 +149,15 @@ def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False,
     search = center_fit if center else cell_fit if cell else fit
     if project:
         search = (mixed_fit if mixed else projection_fit) if cell else recover_fit
+    extra = ()
+    if fine_fit is not None:
+        if stamps.shape != (128, 128, 10, 10):
+            raise ValueError("Missing high resolution brush")
+        search = fine_fit
+        extra = (center and not project, cell and not center, project, project and mixed)
     if search is None:
         raise ValueError("Rebuild layout_fit.cpp for this search mode")
-    search(len(lengths), *(z.ctypes.data for z in buffers), seed, steps, goal, stats.ctypes.data, variants)
+    search(len(lengths), *(z.ctypes.data for z in buffers), seed, steps, goal, stats.ctypes.data, variants, *extra)
     return [[line.tolist() for line in np.split(proposal, lengths.cumsum()[:-1])]
             for proposal in np.split(points, variants)]
 
@@ -281,6 +309,8 @@ def improve(task):
     row = state["row"]
     char = row["char"]
     tag = f"layout-v2-{seed}-{steps}-{goal}-{margin}-{paired}"
+    if fine_fit is not None:
+        tag += "-fine-brush"
     if projection:
         tag += f"-projection-{projection}"
     if split:
@@ -476,6 +506,8 @@ def main():
                       help="Refine directional residuals, optionally splitting samples or control points")
     mode.add_argument("--restart-from", type=Path, metavar="CATALOG",
                       help="Rescore an alternate JSONL catalog and refine its coordinates for up to 14 rounds")
+    parser.add_argument("--fine-brush", action="store_true",
+                        help="Use 128 subpixel brush offsets per axis instead of 32")
     parser.add_argument("--dense", action="store_true",
                         help="Move individual interpolated mouse positions along long segments")
     parser.add_argument("--chars", help="optional subset of the saved results")
@@ -487,6 +519,8 @@ def main():
         parser.error("Missing custom reference or layout library")
     if args.project and args.dense:
         parser.error("--project already alternates dense and ordinary controls")
+    if args.fine_brush and not hasattr(ct.CDLL(str(args.library.resolve())), "fit_fine"):
+        parser.error("Rebuild layout_fit.cpp for --fine-brush")
     if args.prepare:
         prepare(args.root, args.goal)
     base = load(args.root/"base.jsonl")
@@ -512,7 +546,7 @@ def main():
     if not work:
         return
     with multiprocessing.Pool(args.workers, initializer=init,
-                              initargs=(args.library, args.custom)) as pool:
+                              initargs=(args.library, args.custom, args.fine_brush)) as pool:
         for i, result in enumerate(pool.imap_unordered(improve, work), 1):
             print(i, *result, flush=True)
 
