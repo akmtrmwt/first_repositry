@@ -131,12 +131,14 @@ def measure(handle, char, routes, *, report=None, limit=7.3, speed=None):
     data = samples(routes, speed=speed, char=char)
     data["mode"] = "timed"
     data["strokes"] = [mouse_widths(line, TIMED_WIDTH) for line in data["strokes"]]
-    images = handle.evaluate("""(render, data) => {
+    payload = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    images = handle.evaluate("""(render, text) => {
+        const data = JSON.parse(text);
         const out = render(data);
         for (const k of ['ref','ink','path'])
             out[k].pixels=btoa(String.fromCharCode(...out[k].pixels));
         return out;
-    }""", data)
+    }""", payload)
     for k in ("ref", "ink", "path"):
         images[k]["pixels"] = np.frombuffer(base64.b64decode(images[k]["pixels"]), dtype=np.uint8)
     result = score(images, report=report)
