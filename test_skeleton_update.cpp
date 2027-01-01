@@ -3,6 +3,22 @@
 #include <iostream>
 
 int main() {
+    Tile initial{};
+    Box crop{20, 25, 90, 95};
+    initial[25*256+20] = initial[95*256+90] = 21;
+    auto trial = initial;
+    trial[25*256+20] = 20;
+    trial[25*256+21] = 21;
+    if (keepsCrop(initial, trial, crop, crop, true)) return 1; // lost left
+    trial[26*256+20] = 21;
+    if (!keepsCrop(initial, trial, crop, crop, true)) return 1;
+    if (keepsCrop(initial, trial, crop, crop, false)) return 1;
+    trial[96*256+40] = 21;
+    if (keepsCrop(initial, trial, Box{20,25,90,96}, crop, true)) return 1;
+    trial = initial;
+    trial[95*256+90] = 0;
+    if (keepsCrop(initial, trial, crop, crop, true)) return 1; // lost bottom and right
+    if (!keepsCrop(initial, initial, crop, crop, false)) return 1;
     initThinningRules();
     Img target{};
     int p = 64 * 128 + 64;

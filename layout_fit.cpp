@@ -37,6 +37,42 @@ struct Box {
         b = min(edge - 1, b + n);
     }
 };
+// The accepted raster already has this crop. A sliding edge may lose
+// individual pixels only if another pixel still anchors that extremum.
+static bool keepsCrop(const Tile &accepted, const Tile &paper, Box box, Box crop, bool slide) {
+    const auto [left, top, right, bottom] = crop;
+    unsigned edges = 0;
+    if (box.x <= left || box.r >= right || box.y <= top || box.b >= bottom) {
+        for (int y = box.y; y <= box.b; y++)
+            for (int x = box.x; x <= box.r; x++) {
+                if (x > left && y > top && x < right && y < bottom)
+                    continue;
+                int p = y * 256 + x;
+                if ((accepted[p] > 20) == (paper[p] > 20))
+                    continue;
+                if (!slide || x < left || x > right || y < top || y > bottom) {
+                    if (!slide || paper[p] > 20)
+                        return false;
+                } else if (paper[p] <= 20) {
+                    edges |= (x == left) + 2 * (x == right) + 4 * (y == top) + 8 * (y == bottom);
+                }
+            }
+    }
+    if (edges) {
+        for (int y = top; y <= bottom; y++) {
+            if (paper[256 * y + left] > 20) edges &= ~1u;
+            if (paper[256 * y + right] > 20) edges &= ~2u;
+        }
+        for (int x = left; x <= right; x++) {
+            if (paper[256 * top + x] > 20) edges &= ~4u;
+            if (paper[256 * bottom + x] > 20) edges &= ~8u;
+        }
+        if (edges)
+            return false;
+    }
+    return true;
+}
+
 // Cache each stroke as overlapping fixed-width brush stamps. Coordinates
 // are percentages on input, then converted to pixels on the 256px canvas.
 struct Ink {
@@ -771,40 +807,13 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                     paper[p] = v + ((paper[p] * (256 - v)) >> 8);
                 }
         }
-        bool valid = true;
-        const int left = args[2], right = left + int(args[4]) - 1;
-        const int top = args[3], bottom = top + int(args[5]) - 1;
-        // When projecting, allow ink to move along a boundary if the
-        // normalizer will still see the same four extrema.
-        unsigned edges = 0;
-        if (box.x <= left || box.r >= right || box.y <= top || box.b >= bottom) {
-            for (int y = box.y; y <= box.b; y++)
-                for (int x = box.x; x <= box.r; x++) {
-                    if (x > left && y > top && x < right && y < bottom)
-                        continue;
-                    int p = y * 256 + x;
-                    if ((accepted[p] > 20) == (paper[p] > 20))
-                        continue;
-                    if (!project || x < left || x > right || y < top || y > bottom) {
-                        if (!project || paper[p] > 20)
-                            valid = false;
-                    } else if (paper[p] <= 20) {
-                        edges |= (x == left) + 2 * (x == right) + 4 * (y == top) + 8 * (y == bottom);
-                    }
-                }
-        }
-        if (edges) {
-            for (int y = top; y <= bottom; y++) {
-                if (paper[256 * y + left] > 20) edges &= ~1u;
-                if (paper[256 * y + right] > 20) edges &= ~2u;
-            }
-            for (int x = left; x <= right; x++) {
-                if (paper[256 * top + x] > 20) edges &= ~4u;
-                if (paper[256 * bottom + x] > 20) edges &= ~8u;
-            }
-            if (edges)
-                valid = false;
-        }
+        const Box crop{int(args[2]), int(args[3]), int(args[2])+int(args[4])-1,
+                       int(args[3])+int(args[5])-1};
+        bool slide = project;
+#ifdef BIMOJI_SLIDE_EDGES
+        slide = slide || matchSkeleton;
+#endif
+        bool valid = keepsCrop(accepted, paper, box, crop, slide);
         Img m = mask;
         Box change;
         double area = 0, gain = 0;
