@@ -155,6 +155,41 @@ class AspectFitTest(unittest.TestCase):
             self.assertEqual((params["pointLimit"], params["strokeLimit"], params["limit"]),
                              (500, 80, 9))
 
+    @patch("aspect_fit.thin")
+    @patch("aspect_fit.skeleton_distance")
+    @patch("aspect_fit.fit.propose")
+    @patch("aspect_fit.check")
+    def test_restarts_keep_closest_separate_from_winner(self, check, propose, distance, thin):
+        ref = dict(pixels=[0] * 16384)
+        bounds = [178, 173]
+        distance.side_effect = [(8, bounds), (1, bounds), (4, bounds), (0, bounds)]
+        closest = dict(self.row, score=99.20)
+        winner = dict(self.row, score=99.91)
+        check.side_effect = [closest, winner, dict(self.row, score=99.95)]
+        propose.return_value = [self.row["paths"]]
+        result = fit.restart_skeleton(self.handle, self.row, ref, 99.95, 100, 0, 123)
+        self.assertEqual(result["score"], 99.95)
+        calls = propose.call_args_list
+        self.assertEqual(len(calls), 3)
+        self.assertIs(calls[0].args[1], self.row)
+        self.assertIs(calls[1].args[1], self.row)
+        self.assertIs(calls[2].args[1], closest)
+        self.assertEqual(len({call.args[2] for call in calls}), 3)
+        self.assertTrue(all(call.kwargs["skeleton"] for call in calls))
+
+    @patch("aspect_fit.thin")
+    @patch("aspect_fit.skeleton_distance")
+    @patch("aspect_fit.fit.propose")
+    @patch("aspect_fit.check")
+    def test_restarts_reject_invalid_and_changed_crop(self, check, propose, distance, thin):
+        ref = dict(pixels=[0] * 16384)
+        distance.side_effect = [(1, [170, 169]), (0, [171, 169])]
+        propose.return_value = [self.row["paths"]]
+        check.side_effect = [None, dict(self.row, score=99.95)]
+        result = fit.restart_skeleton(self.handle, self.row, ref, 99.95, 100, 10, 123, attempts=2)
+        self.assertIs(result, self.row)
+        self.handle.evaluate.assert_not_called()
+
     def test_stop_at_goal(self):
         self.assertIs(fit.refine(self.handle, self.row, self.ref, goal=99.75), self.row)
         self.handle.evaluate.assert_not_called()

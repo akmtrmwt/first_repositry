@@ -179,6 +179,11 @@ class LayoutTest(unittest.TestCase):
             self.assertEqual(len(proposals), 4)
             for lines in proposals:
                 self.assertEqual(list(map(len, lines)), list(map(len, row["paths"])))
+        proposal, = fit.propose(handle, row, 312797, 450, .0001, False, skeleton=True)
+        self.assertEqual(list(map(len, proposal)), list(map(len, row["paths"])))
+        self.assertIsNotNone(fit.check(handle, "今", proposal))
+        with self.assertRaises(ValueError):
+            fit.propose(handle, row, 312797, 450, .0001, True, skeleton=True)
         with patch.object(fit, "stamps", coarse), self.assertRaises(ValueError):
             fit.propose(handle, row, 312797, 100, .0018, False)
 

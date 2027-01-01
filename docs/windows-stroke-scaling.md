@@ -44,3 +44,20 @@ mkdir -p runs/repro-outline
 git show 0efa04d:profiles/site-windows.jsonl > runs/repro-outline/base.jsonl
 BIMOJI_FONT=runs/model.woff2 python aspect_fit.py --local-outline --goal 99.95 --rounds 1750 --polish 1800 --seed 299289 --chars 返好 --catalog runs/repro-outline/base.jsonl --root runs/repro-outline --library runs/repro-strokes/layout.so
 ```
+
+## 中心線の不一致を別の開始条件から探す
+
+`--restart-skeleton` は、中心線の不一致画素を描画座標に戻し、近くの制御点を変更する。12回の探索のうち、3回に1回はそれまでで最も中心線が近い候補から再開する。残りは元の経路に戻って乱数の初期値を変える。描画サイズが変わった候補は除外し、中心線がすべて揃ったときは必要に応じてインクの重なりと交差を調整する。
+
+探索中は中心線が近くても得点が低い経路を一時的に使う。採用するのは通常の採点器で元の得点を上回り、入力数と時間の制約を満たした経路だけ。採点器と描画速度は変わらない。
+
+「活」「矢」「訳」の試験を再現するには、上で説明したWindowsのお手本とフォントを用意し、更新後のライブラリをビルドする。
+
+```bash
+mkdir -p runs/repro-starts
+git show 0efa04d:profiles/site-windows.jsonl > runs/repro-starts/base.jsonl
+g++ -O3 -std=c++17 -march=native -shared -fPIC layout_fit.cpp -o runs/repro-starts/layout.so
+python aspect_fit.py --restart-skeleton --goal 99.95 --seed 803311 --rounds 6200 --polish 1300 --catalog runs/repro-starts/base.jsonl --chars 活矢訳 --root runs/repro-starts --library runs/repro-starts/layout.so
+```
+
+この旧経路からは3字とも99.95点になった。現在の経路を使う場合は `--catalog` を省略し、旧経路と異なる出力先を `--root` に指定する。

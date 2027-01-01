@@ -1,10 +1,14 @@
 """Fit an integer crop to the Windows reference, then repair the thinned centerline."""
 import argparse
+import base64
 import json
 import math
 from pathlib import Path
 
+import numpy as np
+
 import layout_fit as fit
+from skeleton import thin
 from auto_pass import check
 from local_score import placement
 from optimize_ki import samples
@@ -100,6 +104,45 @@ def finish_skeleton(handle, best, trial, opts, goal, rounds):
             best = candidate
         if best["score"] >= goal:
             break
+    return best
+
+
+def skeleton_distance(handle, row, target):
+    image = fit.render_path(handle, samples(row["paths"], DUEL_SPEED, char=row["char"]))
+    pixels = np.frombuffer(base64.b64decode(image["pixels"]), np.uint8).reshape(128, 128)
+    return int(np.count_nonzero(thin(pixels / 255) ^ target)), image["bounds"]
+
+
+def restart_skeleton(handle, row, reference, goal, rounds, polish, seed, attempts=12):
+    """Explore independent starts, every third time continuing the closest skeleton."""
+    char = row["char"]
+    target = thin(np.asarray(reference["pixels"]).reshape(128, 128) / 255)
+    fewest, bounds = skeleton_distance(handle, row, target)
+    best = closest = row
+    for k in range(attempts):
+        if best["score"] >= goal or not fewest:
+            break
+        source = closest if k % 3 == 2 else row
+        variant = (seed + ord(char) + 31799 * k) % (2**31)
+        paths, = fit.propose(handle, source, variant, rounds, .0001, False, skeleton=True)
+        candidate = check(handle, char, paths)
+        if not candidate:
+            continue
+        errors, box = skeleton_distance(handle, candidate, target)
+        if box != bounds:
+            continue
+        if errors <= fewest:
+            closest, fewest = candidate, errors
+        if candidate["score"] > best["score"]:
+            best = candidate
+    if not fewest and best["score"] < goal and polish:
+        opts = dict(char=char, paths=closest["paths"], bounds=bounds, speed=DUEL_SPEED,
+                    cells=True, timed=True, budget=True, pointLimit=500, strokeLimit=MAX_DUEL_STROKES,
+                    limit=9, plateau=True, reuseCanvas=True, variant=398101 + ord(char),
+                    rounds=0, polish=True)
+        trial = handle.evaluate(SCRIPT, opts)
+        if trial:
+            best = finish_skeleton(handle, best, trial, opts, goal, polish)
     return best
 
 
@@ -221,7 +264,11 @@ def main():
                         help="縦横比が近い最大3サイズで筆画ごとに拡縮を調整する")
     parser.add_argument("--local-outline", action="store_true",
                         help="描画サイズを固定し、中心線のずれの周囲で輪郭を調整する")
+    parser.add_argument("--restart-skeleton", action="store_true",
+                        help="中心線の不一致画素の周辺を異なる開始条件で最大12回探索する")
     args = parser.parse_args()
+    if args.restart_skeleton and (args.local_outline or args.scale_strokes or args.trial_dir or args.multi_start):
+        parser.error("--restart-skeleton は他の探索モードと併用できません")
     if args.local_outline and (args.scale_strokes or args.trial_dir or args.multi_start):
         parser.error("--local-outline は他の探索モードと併用できません")
     if args.scale_strokes and (args.trial_dir or args.multi_start):
@@ -234,7 +281,8 @@ def main():
     if args.rounds < 1 or args.polish < 0 or not 0 < args.seed < 2**31:
         parser.error("探索回数と乱数シードを確認してください")
     args.root.mkdir(parents=True, exist_ok=True)
-    fit.init(args.library, ROOT / "runs/inv990/custom.json", normal_brush=True)
+    fit.init(args.library, ROOT / "runs/inv990/custom.json", fine_brush=args.restart_skeleton,
+             normal_brush=not args.restart_skeleton)
     try:
         for char in dict.fromkeys(args.chars):
             row = rows[char]
@@ -243,7 +291,10 @@ def main():
             ref = fit.j.models[char]
             handle = fit.j.bind(fit.j.render, char, ref)
             try:
-                if args.trial_dir:
+                if args.restart_skeleton:
+                    best = restart_skeleton(handle, row, ref, args.goal, args.rounds,
+                                            args.polish, args.seed)
+                elif args.trial_dir:
                     candidates = []
                     for directory in args.trial_dir:
                         path = directory / (char + ".trial")
@@ -270,6 +321,8 @@ def main():
                 if prior["row"]["score"] >= best["score"]:
                     continue
             tag = f"aspect-{args.seed}-{args.rounds}-{args.polish}"
+            if args.restart_skeleton:
+                tag = "restart-" + tag
             if args.local_outline:
                 tag = "outline-" + tag
             if args.scale_strokes:

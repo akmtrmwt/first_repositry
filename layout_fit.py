@@ -19,10 +19,11 @@ from skeleton import compare_points, features, grid
 
 
 fine_fit = None
+skeleton_fit = None
 
 
 def init(library, custom, fine_brush=False, normal_brush=False):
-    global fine_fit
+    global fine_fit, skeleton_fit
     global fit, center_fit, cell_fit, projection_fit, mixed_fit, recover_fit, stamps
     j.init(Path("runs/model.woff2"), Path("runs/windows/refs.zip"))
     j.models["氏"] = json.loads(custom.read_text(encoding="utf8"))
@@ -36,7 +37,8 @@ def init(library, custom, fine_brush=False, normal_brush=False):
     projection_fit = getattr(native, "fit_projection", None)
     recover_fit = getattr(native, "fit_recover", None)
     mixed_fit = getattr(native, "fit_mixed_projection", None)
-    for fn in (center_fit, cell_fit, projection_fit, mixed_fit, recover_fit):
+    skeleton_fit = getattr(native, "fit_skeleton", None)
+    for fn in (skeleton_fit, center_fit, cell_fit, projection_fit, mixed_fit, recover_fit):
         if fn is not None:
             fn.restype = fit.restype
             fn.argtypes = fit.argtypes
@@ -110,7 +112,8 @@ def render_path(handle, data):
     }""", payload)
 
 
-def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False, project=False, mixed=False):
+def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False, project=False, mixed=False,
+            skeleton=False):
     validate(row)
     char = row["char"]
     data = samples(row["paths"], DUEL_SPEED, char=char)
@@ -157,6 +160,11 @@ def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False,
             raise ValueError("Missing high resolution brush")
         search = fine_fit
         extra = (center and not project, cell and not center, project, project and mixed)
+    if skeleton:
+        if paired or fine_fit is None or skeleton_fit is None:
+            raise ValueError("Skeleton restarts need a rebuilt library, fine brush and one proposal")
+        search = skeleton_fit
+        extra = ()
     if search is None:
         raise ValueError("Rebuild layout_fit.cpp for this search mode")
     search(len(lengths), *(z.ctypes.data for z in buffers), seed, steps, goal, stats.ctypes.data, variants, *extra)

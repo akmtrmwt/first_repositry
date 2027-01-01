@@ -319,7 +319,8 @@ struct Grid {
 static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
                                  Byte *stamps, double *args, double *target, int seed, int steps,
                                  double goal, double *out, int variants, bool centerFirst, bool focusCell = false,
-                                 bool project = false, bool mixMass = false, int bits = 5, bool normalMoves = false) {
+                                 bool project = false, bool mixMass = false, int bits = 5, bool normalMoves = false,
+                                 bool matchSkeleton = false) {
     const bool paired = variants > 1;
 #ifdef BIMOJI_VARY_STROKES
     constexpr bool varied = true;
@@ -504,8 +505,28 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
     vector<int> bends;
     auto winner = routes;
     double minimum = cost(grid, overlap) + wobble(reversal, turns);
-    for (int step = 0; step < steps && cost(grid, overlap) + wobble(reversal, turns) > goal;
-         step++) {
+    // Fixed-crop restarts minimize the symmetric difference after thinning.
+    // Only use an incremental delta to choose a move, then re-thin after
+    // accepting a mask change so subsequent moves see the actual skeleton.
+    Skeleton gold;
+    vector<int> errors;
+    auto collectErrors = [&]() {
+        errors.clear();
+        for (int p = 0; p < 16384; p++)
+            if (sk.masks.back()[p] != gold.masks.back()[p])
+                errors.push_back(p);
+    };
+    if (matchSkeleton) {
+        Img model{};
+        for (int p = 0; p < 16384; p++)
+            model[p] = ref[p] >= 115;
+        gold.build(model);
+        collectErrors();
+    }
+    size_t fewest = errors.size();
+    for (int step = 0; step < steps; step++) {
+        if (matchSkeleton ? errors.empty() : cost(grid, overlap) + wobble(reversal, turns) <= goal)
+            break;
         double t = max(0., 1. - 1.35 * step / steps);
         double allowance = paired ? pairLimit : -(varied ? .000035 : .000063) * t * t * log(1 - randf());
         int i = owners[rng() % pos];
@@ -518,10 +539,27 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                 i = bends[rng() % bends.size()];
         }
         int j = rng() % lengths[i];
+        if (matchSkeleton) {
+            const int p = errors[rng() % errors.size()];
+            Point loc{(args[2] + args[4] * .5 + ((p & 127) - 63.5) * scale) / 2.56,
+                      (args[3] + args[5] * .5 + ((p >> 7) - 63.5) * scale) / 2.56};
+            // Reservoir sample one control in the neighborhood.
+            int found = 0;
+            const double reach = step % 6 == 0 ? 6.5 : 3.8;
+            for (int u = 0; u < n; u++)
+                for (int v = 0; v < lengths[u]; v++) {
+                    Point d = routes[u][v] - loc;
+                    if (d.x * d.x + d.y * d.y < reach * reach && rng() % (++found) == 0) {
+                        i = u;
+                        j = v;
+                    }
+                }
+            if (!found) continue;
+        }
 #ifdef BIMOJI_FOCUS_ERRORS
         // Reserve every fourth attempt for the ordinary search.
         const Pull *pull = nullptr;
-        if (!pulls.empty() && step % 4 != 0) {
+        if (!matchSkeleton && !pulls.empty() && step % 4 != 0) {
             pull = &pulls[choose(rng)];
             i = pull->line;
             j = pull->point;
@@ -715,6 +753,47 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                     gain -= (centerFirst ? 3e-10 : 7e-10) * (v - u) * (v + u - 2 * pixels[p]);
                     area += fabs(v - ref[p]) - fabs(clamp(u, 0., 255.) - ref[p]);
                 }
+        if (matchSkeleton) {
+            if (!valid || area > 4000 || wobble(newReversal, newTurns) > 0) {
+                copyBox(paper, accepted);
+                continue;
+            }
+            Img candidate = m;
+            Box affected = change.r < 0 ? change : sk.update(candidate, change);
+            const auto &want = gold.masks.back();
+            int deltaCount = 0;
+            for (int y = affected.y; y <= affected.b; y++)
+                for (int x = affected.x; x <= affected.r; x++) {
+                    int p = y * 128 + x;
+                    deltaCount += (candidate[p] != want[p]) - (sk.masks.back()[p] != want[p]);
+                }
+            // Ink is a tie breaker. Periodic reheating lets the search
+            // leave a local minimum, while winner retains the best mask.
+            double temp = .65 - .61 * double(step % 2600) / 2600;
+            double score = deltaCount + clamp(area / 2400., -.48, .48);
+            if (score > 0 && randf() > exp(-score / temp)) {
+                copyBox(paper, accepted);
+                continue;
+            }
+            copyBox(accepted, paper);
+            turns = newTurns;
+            reversal = newReversal;
+            total += alt.points - old.points;
+            len += alt.length - old.length;
+            swap(old, alt);
+            routes[i] = trial;
+            if (change.r >= 0) {
+                mask = m;
+                sk.build(mask);
+                collectErrors();
+                if (errors.size() < fewest) {
+                    fewest = errors.size();
+                    winner = routes;
+                }
+            }
+            count++;
+            continue;
+        }
         if (!valid || area > (centerFirst ? 3100 : focusCell ? 2500 : varied ? 1200 : 650) ||
             (change.r < 0 && smoother <= 0 && (gain <= 0 || overlap >= overlapGoal))) {
             copyBox(paper, accepted);
@@ -991,4 +1070,11 @@ extern "C" double fit_normal(int n, int *lengths, Point *paths, Byte *pixels, By
                            int project, int mixed) {
     return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
                     goal, out, variants, center, cell, project, mixed, 7, true);
+}
+
+extern "C" double fit_skeleton(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
+                              Byte *stamps, double *args, double *target, int seed, int steps,
+                              double goal, double *out, int variants) {
+    return fit_impl(n, lengths, paths, pixels, ref, stamps, args, target, seed, steps,
+                    goal, out, 1, false, true, false, false, 7, false, true);
 }
