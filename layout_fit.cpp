@@ -460,7 +460,15 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
     constexpr bool varied = false;
 #endif
     const double overlapGoal = centerFirst ? .9197 : (varied ? .92003 : .9203);
-    constexpr double pairLimit = varied ? .00125 : .00092;
+    // Keep the three-edit search but rank it by the two whole-glyph losses.
+#ifdef BIMOJI_GLOBAL_TRIPLES
+    const bool globalTriples = paired && project && focusCell;
+#else
+    constexpr bool globalTriples = false;
+#endif
+    const double pairLimit = globalTriples ? (varied ? .0024 : .0018) : (varied ? .00125 : .00092);
+    const int pairWidth = globalTriples ? 440 : 200;
+    const size_t pairCount = globalTriples ? 220 : 96;
     initThinningRules();
     sx = args[0];
     sy = args[1];
@@ -556,9 +564,9 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
     // Cycle between mass alone and mass plus either sign of the projection.
     const double side = (seed / 3) % 3 - 1;
     auto cost = [&](const Grid &g, double match) {
-        double loss = g.loss(target, focusCell);
+        double loss = g.loss(target, focusCell && !globalTriples);
         // A temporary search objective. The final replay uses the ordinary score.
-        if (project && focusCell) {
+        if (project && focusCell && !globalTriples) {
             double projected = 0;
             for (int t = 0; t < 48; t += 3) {
                 double u = g.v[t] / g.mass - target[t];
@@ -576,7 +584,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
         } else if (centerFirst && trackAgreement)
             loss = .052 * loss + .948 * g.mismatch;
         else
-            loss = max(loss, g.mismatch) + (focusCell ? .32 : .04) * min(loss, g.mismatch);
+            loss = max(loss, g.mismatch) + (globalTriples ? .004 : focusCell ? .32 : .04) * min(loss, g.mismatch);
         return loss + weight * max(0., .1 - loss) * min(.65, 5 * max(0., overlapGoal - match));
     };
     auto wobble = [](double rev, int count) { return 2 * max(0., rev / max(12, count) - .007); };
@@ -1063,10 +1071,12 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
             g.mass += a.g.mass - grid.mass;
             g.mismatch += a.g.mismatch - grid.mismatch;
         };
-        auto disjoint = [](const Response &a, const Response &b) {
+        auto disjoint = [globalTriples](const Response &a, const Response &b) {
             auto r = a.region, s = b.region;
+            const int tolerance = globalTriples ? 0 : 4;
             return (a.stroke != b.stroke || a.last + 1 < b.first || b.last + 1 < a.first) &&
-                   (r.x > s.r - 4 || r.r < s.x + 4 || r.y > s.b - 4 || r.b < s.y + 4);
+                   (r.x > s.r - tolerance || r.r < s.x + tolerance ||
+                    r.y > s.b - tolerance || r.b < s.y + tolerance);
         };
         for (int attempt = 0; attempt < variants; attempt++) {
             Grid current = grid;
@@ -1096,7 +1106,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                         a = i;
                         b = -1;
                     }
-                    if (iter > 2 || i >= 200)
+                    if (iter > (globalTriples ? 1 : 2) || i >= pairWidth)
                         continue;
                     for (int j = i + 1; j < int(pool.size()); j++) {
                         auto &q = pool[j];
@@ -1107,9 +1117,9 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                         double v = cost(pair, match + p.gain + q.gain) +
                                    max(0., wobble(reversal, turns) - smooth - p.smooth - q.smooth);
                         if (project && iter == 0 &&
-                            (topPairs.size() < 96 || v < get<0>(topPairs.top()))) {
+                            (topPairs.size() < pairCount || v < get<0>(topPairs.top()))) {
                             topPairs.emplace(v, i, j);
-                            if (topPairs.size() > 96) topPairs.pop();
+                            if (topPairs.size() > pairCount) topPairs.pop();
                         }
                         if (v < best) {
                             best = v;
