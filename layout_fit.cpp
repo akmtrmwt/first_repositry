@@ -243,7 +243,7 @@ struct Skeleton {
         return rules[j][a[p - 128] | a[p - 127] << 1 | a[p + 1] << 2 | a[p + 129] << 3 |
                         a[p + 128] << 4 | a[p + 127] << 5 | a[p - 1] << 6 | a[p - 129] << 7];
     }
-    Box update(Img &m, Box box) {
+    Box update(Img &m, Box box, const Img *tips = nullptr, double *progress = nullptr) {
         Img temp;
         for (int j = 0; j < (int)masks.size() - 1; j++) {
             // Only the previous difference box is live in m. Fill the two
@@ -268,8 +268,12 @@ struct Skeleton {
                 for (int x = active.x; x <= active.r; x++) {
                     int p = y * 128 + x;
                     m[p] = temp[p] && !erase(temp, p, j & 1);
-                    if (m[p] != masks[j + 1][p])
+                    if (m[p] != masks[j + 1][p]) {
                         next.add(x, y);
+                        // Reward a missing tip for surviving early thinning passes.
+                        if (tips && j < 5 && (*tips)[p] > 1)
+                            *progress += (int(m[p]) - int(masks[j + 1][p])) * (1.0 + .2 * j);
+                    }
                 }
             if (next.r < 0)
                 return next;
@@ -427,6 +431,12 @@ struct Grid {
 constexpr bool prioritizeTips = true;
 #else
 constexpr bool prioritizeTips = false;
+#endif
+#ifdef BIMOJI_TIP_SURVIVAL
+static_assert(prioritizeTips, "BIMOJI_TIP_SURVIVAL requires BIMOJI_PRIORITY_TIPS");
+constexpr bool trackTips = true;
+#else
+constexpr bool trackTips = false;
 #endif
 static constexpr int tipWeight = 13;
 static int skeletonWeight(const Img &target, int p) {
@@ -873,7 +883,8 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                 continue;
             }
             Img candidate = m;
-            Box affected = change.r < 0 ? change : sk.update(candidate, change);
+            double progress = 0;
+            Box affected = change.r < 0 ? change : sk.update(candidate, change, trackTips ? &weights : nullptr, &progress);
             const auto &want = gold.masks.back();
             int deltaCount = 0;
             for (int y = affected.y; y <= affected.b; y++)
@@ -888,6 +899,10 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                 ? (fewest >= tipWeight ? 1.65 : .71) * (1 - double(step % 3300) / 3520)
                 : .65 - .61 * double(step % 2600) / 2600;
             double score = deltaCount + clamp(area / 2400., -.48, .48);
+            if (trackTips) {
+                score -= (step % 3300 < 2000 ? .83 : .36) * progress;
+                if (fewest >= tipWeight) temp *= .72;
+            }
             if (score > 0 && randf() > exp(-score / temp)) {
                 copyBox(paper, accepted);
                 continue;
