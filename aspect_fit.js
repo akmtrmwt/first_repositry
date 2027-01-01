@@ -6,7 +6,7 @@
     return search(render, {...options, graph: {fitAspect}});
 
     function fitAspect({ref, features, sampled, fits, validEdit, layers, crossings, rasterScorer}) {
-        const gold = features(ref, null, true);
+        let gold = features(ref, null, true);
         const target = new Uint8Array(128 * 128);
         for (const p of gold) target[p] = 1;
         let seed = variant;
@@ -159,7 +159,14 @@
                 return delta / Math.max(1, total);
             }
             let current = evaluate(lines);
-            if (!current || current.errors.length) return null;
+            if (!current) return null;
+            // Repair the ink without changing the starting centerline. The
+            // full scorer always evaluates against the original reference.
+            if (options.keepCenterline && current.errors.length) {
+                for (const p of current.errors) target[p] ^= 1;
+                gold = [];
+                for (let p = 0; p < target.length; p++) if (target[p]) gold.push(p);
+            } else if (current.errors.length) return null;
             const start = ratio(current.pixels);
             if (layers) layers.base = new Set(lines.map(sampled));
             const joined = reconnect(current);

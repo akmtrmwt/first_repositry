@@ -1084,6 +1084,73 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
             double match = overlap, smooth = 0;
             double best = cost(current, match) + wobble(reversal, turns);
             int samples = total;
+#ifdef BIMOJI_EDIT_BEAM
+            // Retain multiple disjoint partial plans, even if an early move
+            // is unfavorable. Only a strict improvement can replace chosen.
+            if (globalTriples) {
+                struct Plan {
+                    Grid state;
+                    vector<int> edits;
+                    double match, smooth;
+                    int samples;
+                };
+                vector<Plan> front{{grid, {}, overlap, 0, total}};
+                for (int depth = 0; depth < 7 && !front.empty(); ++depth) {
+                    using Child = tuple<double, int, int>;
+                    priority_queue<Child> top;
+                    for (int parent = 0; parent < int(front.size()); ++parent) {
+                        const auto &plan = front[parent];
+                        for (int k = 0; k < int(pool.size()); ++k) {
+                            const auto &edit = pool[k];
+                            if (plan.samples + edit.n > 500) continue;
+                            bool legal = true;
+                            for (int idx : plan.edits) {
+                                if (!disjoint(pool[idx], edit)) {
+                                    legal = false;
+                                    break;
+                                }
+                            }
+                            if (!legal) continue;
+                            Grid next = plan.state;
+                            plus(next, edit);
+                            double score = cost(next, plan.match + edit.gain) +
+                                max(0., wobble(reversal, turns) - plan.smooth - edit.smooth);
+                            if (score < best) {
+                                best = score;
+                                chosen = plan.edits;
+                                chosen.push_back(k);
+                            }
+                            if (top.size() < 420 || score < get<0>(top.top())) {
+                                top.emplace(score, parent, k);
+                                if (top.size() > 420) top.pop();
+                            }
+                        }
+                    }
+                    if (best <= goal) break;
+                    vector<Child> children;
+                    while (!top.empty()) {
+                        children.push_back(top.top());
+                        top.pop();
+                    }
+                    vector<Plan> next;
+                    for (auto it = children.rbegin(); it != children.rend() && next.size() < 86; ++it) {
+                        auto [value, parent, k] = *it;
+                        Plan candidate = front[parent];
+                        auto &v = candidate.edits;
+                        v.insert(lower_bound(v.begin(), v.end(), k), k);
+                        if (any_of(next.begin(), next.end(), [&](const Plan &p){return v == p.edits;}))
+                            continue;
+                        const auto &edit = pool[k];
+                        plus(candidate.state, edit);
+                        candidate.match += edit.gain;
+                        candidate.smooth += edit.smooth;
+                        candidate.samples += edit.n;
+                        next.push_back(std::move(candidate));
+                    }
+                    front.swap(next);
+                }
+            } else
+#endif
             for (int iter = 0; iter < 9; iter++) {
                 int a = -1, b = -1, c = -1;
                 priority_queue<tuple<double, int, int>> topPairs;

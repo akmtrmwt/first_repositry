@@ -34,6 +34,7 @@ function repair(overrides = {}) {
         const added = strokes.some(line => !options.paths.includes(line));
         const path = raster(added, options.size, options.gap);
         if (options.essential && strokes.length < options.paths.length) path.mismatch = true;
+        if (options.initialMismatch && (!added || !options.changeCenterline)) path.mismatch = true;
         if (options.mismatch && added) path.mismatch = true;
         return {path, wobble: 0};
     }, options);
@@ -44,6 +45,11 @@ for (const opts of [{splitModel: true}, {mismatch: true}, {size: 31}, {maxLines:
                     {strokeLimit: 1}, {rounds: 0}]) {
     assert.equal(repair(opts), null);
 }
+
+assert.equal(repair({initialMismatch: true}), null);
+assert.equal(repair({initialMismatch: true, keepCenterline: true}).lines.length, 2);
+assert.equal(repair({initialMismatch: true, keepCenterline: true, changeCenterline: true}), null);
+assert.equal(repair({keepCenterline: true, mismatch: true}), null);
 
 const full = {paths: [[[10, 20], [20, 20]], [[30, 40], [30.3, 40]]], strokeLimit: 2};
 const replaced = repair(full);
