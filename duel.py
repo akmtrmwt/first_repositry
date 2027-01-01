@@ -126,6 +126,8 @@ def play(page, rows, report, timeout=180):
                 row = shape_for_target(row, report["target"])
                 entry.update(hand_style=row["style"], hand_form=row["hand_form"],
                              strokes=row["lines"], speed=row["speed"])
+                if "hand_target" in row:
+                    entry["hand_target"] = row["hand_target"]
                 if abs(row["score"]-report["target"]) > 2:
                     print(f"{char} は目標±2点の候補なし。最も近い予測 {row['score']:.2f}点を使用", flush=True)
             entry["estimated"] = row["seconds"]

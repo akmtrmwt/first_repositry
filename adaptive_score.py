@@ -97,6 +97,11 @@ def handwriting(char, lines, style):
                  84/max(w*sx, h*sy))
     paths = [[[round(50+(x-cx)*factor*sx, 3), round(50+(y-cy)*factor*sy, 3)]
               for x, y in line] for line in paths]
+    return timed_handwriting(char, paths, style)
+
+
+def timed_handwriting(char, paths, style):
+    """Apply the same timing and input limits to already shaped strokes."""
     distance = route_length(paths)
     speed = max(320, math.ceil(distance/(8.8-.05*len(paths))))
     seconds = distance/speed+.05*len(paths)
@@ -112,6 +117,10 @@ def handwriting(char, lines, style):
 
 HAND_CATALOG = ROOT / "profiles/shape-scores.json"
 CHROME_HAND_CATALOG = ROOT / "profiles/chrome-hand.json"
+
+
+CHROME_TARGETS = ROOT / "profiles/chrome-targets.json"
+HIGH_TARGETS = tuple(range(85, 96, 2))
 
 
 def valid_choice(choice):
@@ -141,7 +150,19 @@ def load_handwriting(path=HAND_CATALOG):
             valid = False
         if not valid:
             raise ValueError(f"{char} の手書き用経路・得点表が不完全です")
-    return {c: dict(char=c, handwriting=table[c]) for c in CHARS}
+    rows = {c: dict(char=c, handwriting=table[c]) for c in CHARS}
+    if path == CHROME_HAND_CATALOG:
+        bands = json.loads(CHROME_TARGETS.read_text(encoding="utf8"))
+        for char, options in bands.items():
+            if char not in rows or not all(str(t) in options for t in HIGH_TARGETS):
+                raise ValueError(f"{char} の高得点用手書き候補が不完全です")
+            template = table[char][0]
+            for choice in options.values():
+                if (len(choice) != 4 or not valid_choice(choice[:3]) or
+                        len(choice[3]) != len(template) or any(len(line) < 2 for line in choice[3])):
+                    raise ValueError(f"{char} の手書き候補の画数または得点が不正です")
+            rows[char]["target_routes"] = options
+    return rows
 
 
 @lru_cache(maxsize=1)
@@ -152,6 +173,16 @@ def shape_scores():
 def shape_for_target(row, target):
     """Use a calibrated handwriting route even at the maximum target."""
     char = row["char"]
+    options = row.get("target_routes")
+    if options and target >= min(map(int, options)) - 1:
+        # Pick by measured score, including for targets between two bands.
+        band, (style, prediction, form, paths) = min(
+            options.items(), key=lambda pair: (abs(pair[1][1]-target), abs(int(pair[0])-target)))
+        result = timed_handwriting(char, paths, style)
+        if result is None:
+            raise ValueError(f"{char} の手書き経路が描画制限を超えています")
+        result.update(score=prediction, hand_form=form, hand_target=int(band))
+        return result
     lines, choices = row.get("handwriting") or shape_scores()[char]
     choice = min(choices, key=lambda item: (abs(item[1]-target), len(item), abs(item[0])))
     style, prediction = choice[:2]

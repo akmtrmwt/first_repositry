@@ -137,6 +137,26 @@ class AdaptiveTest(unittest.TestCase):
                 self.assertEqual(result["source"], "handwriting")
                 self.assertLessEqual(abs(result["score"]-target), 2, (char, target))
 
+    def test_chrome_target_routes(self):
+        rows = load_handwriting(CHROME_HAND_CATALOG)
+        for c, count in (("示", 5), ("氏", 4)):
+            for t in range(85, 96):
+                result = shape_for_target(rows[c], t)
+                self.assertEqual(result["lines"], count)
+                self.assertEqual(result["source"], "handwriting")
+                self.assertLessEqual(abs(result["score"] - t), 2)
+                self.assertIn("hand_target", result)
+        for c, row in rows.items():
+            if "target_routes" not in row:
+                continue
+            for t in range(85, 96, 2):
+                self.assertIn(str(t), row["target_routes"])
+                result = shape_for_target(row, t)
+                self.assertEqual(result["lines"], len(row["handwriting"][0]), c)
+                self.assertLessEqual(result["points"], 500)
+                self.assertLessEqual(result["seconds"], 9)
+        self.assertNotIn("hand_target", shape_for_target(load_handwriting()["示"], 90))
+
     def test_invalid_form(self):
         for choice in ([1, 75, -1], [1, 75, 4096], [1, 75, 1.5], [1, 75, 0, 0]):
             self.assertFalse(valid_choice(choice))
