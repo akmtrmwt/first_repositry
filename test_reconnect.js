@@ -28,8 +28,10 @@ function repair(overrides = {}) {
     const options = {char: "木", paths: [[[10, 20], [20, 20]]], maxLines: 2,
         bounds: [176, 176], strokeLimit: 80, rounds: 10, repairCrossings: true, ...overrides};
     return fit(({strokes}) => {
-        const path = raster(strokes.length > 1, options.size);
-        path.mismatch = options.mismatch && strokes.length > 1;
+        const added = strokes.some(line => !options.paths.includes(line));
+        const path = raster(added, options.size);
+        if (options.essential && strokes.length < options.paths.length) path.mismatch = true;
+        if (options.mismatch && added) path.mismatch = true;
         return {path, wobble: 0};
     }, options);
 }
@@ -39,3 +41,16 @@ for (const opts of [{splitModel: true}, {mismatch: true}, {size: 31}, {maxLines:
                     {strokeLimit: 1}, {rounds: 0}]) {
     assert.equal(repair(opts), null);
 }
+
+const full = {paths: [[[10, 20], [20, 20]], [[30, 40], [30.3, 40]]], strokeLimit: 2};
+const replaced = repair(full);
+assert.equal(replaced.lines.length, 2);
+assert.equal(replaced.lines.filter(line => full.paths.includes(line)).length, 1);
+assert.equal(repair({...full, essential: true}), null);
+assert.equal(repair({...full, strokeLimit: 80, maxLines: 2}).lines.length, 2);
+assert.equal(repair({...full, maxLines: 1}), null);
+const crowded = Array.from({length: 5}, (_, i) => [[i + 20, 40], [i + 20.3, 40]]);
+const freed = repair({paths: crowded, strokeLimit: 5, maxLines: 5});
+assert.equal(freed.lines.length, 3);
+assert.equal(freed.lines.filter(line => crowded.includes(line)).length, 2);
+assert.equal(repair({paths: crowded, strokeLimit: 5, maxLines: 5, mismatch: true}), null);

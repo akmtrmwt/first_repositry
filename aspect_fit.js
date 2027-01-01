@@ -58,9 +58,40 @@
         // Probe short strokes beside gaps that close at radius three.
         // Only accept a real redraw with the same skeleton and fewer groups.
         function reconnect(base) {
-            if (base.lines.length >= strokeLimit) return null;
-            const {count, labels} = components(base.pixels);
+            let {count, labels} = components(base.pixels);
             if (count < 2 || count <= components(ref.pixels).count) return null;
+            // A short touch uses two samples. If the budget is full,
+            // release redundant strokes before trying the real touch.
+            const placeholder = [[50, 50], [50.32, 50]];
+            if (base.lines.length >= strokeLimit || !fits(base.lines.concat([placeholder]))) {
+                const original = base;
+                // Try up to three overlapping strokes. Keep some spare
+                // capacity for subsequent crossing and coverage repairs.
+                for (let pass = 0; pass < 3 && base.lines.length > 1; pass++) {
+                    let reduced = null, least = Infinity;
+                    for (let i = 0; i < base.lines.length; i++) {
+                        const samples = sampled(base.lines[i]).length;
+                        if (samples > 6) continue;
+                        const lines = base.lines.filter((_, k) => k !== i);
+                        if (lines.length >= strokeLimit || !fits(lines.concat([placeholder]))) continue;
+                        const trial = evaluate(lines);
+                        if (!trial || trial.errors.length || components(trial.pixels).count !== count) continue;
+                        // Favor extra input headroom when ink differences are small.
+                        let loss = -264 * samples;
+                        for (let p = 0; p < trial.pixels.length; p++)
+                            loss += Math.abs(trial.pixels[p] - ref.pixels[p]);
+                        if (loss < least) {
+                            reduced = trial;
+                            least = loss;
+                        }
+                    }
+                    if (!reduced) break;
+                    base = reduced;
+                    if (layers) layers.base = new Set(base.lines.map(sampled));
+                }
+                if (base === original) return null;
+                labels = components(base.pixels).labels;
+            }
             const scale = Math.max(width, height) / 104;
             let attempts = 0;
             for (let p = 0; p < labels.length; p++) {
