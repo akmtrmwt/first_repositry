@@ -21,7 +21,8 @@ function mockSearch(render, options) {
         layers: {},
         sampled: line => line,
         validEdit: options.validEdit ?? (() => true),
-        fits: lines => lines.length <= options.maxLines,
+        fits: lines => lines.length <= options.maxLines &&
+            lines.flat().length <= (options.pointLimit ?? Infinity),
         crossings: () => [1],
         features: path => path.mismatch ? [10, 11] : [10],
     });
@@ -94,3 +95,20 @@ function undershoot(correctScale) {
 }
 assert.equal(undershoot(false), null);
 assert.equal(undershoot(true).remaining, 0);
+
+// Transfer a centerline when the enlarged route would exceed the input budget.
+function compact(points, pointLimit, wobble = 0) {
+    return fit(({strokes, wobbleOnly}) => {
+        if (wobbleOnly) return {wobble: strokes[0].length === 2 ? wobble : 0};
+        return {path: raster(true), wobble: 0};
+    }, {char: "一", paths: [points], bounds: [176, 176], maxLines: 1,
+        pointLimit, guidePixels: [10], variant: 2, rounds: 0, scaleStrokes: true});
+}
+const straight = [[10, 50], [12, 50], [14, 50]];
+assert.equal(compact(straight, 2).lines[0].length, 2);
+assert.equal(compact(straight, 3).lines[0].length, 3);
+assert.equal(compact(straight, 1), null);
+assert.equal(compact(straight, 2, 1), null);
+assert.equal(compact([[10, 50], [12, 55], [14, 50]], 2), null);
+assert.equal(compact([[10, 50], [15, 50], [14, 50]], 2), null);
+assert.equal(straight.length, 3);

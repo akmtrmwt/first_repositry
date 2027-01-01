@@ -13,6 +13,40 @@
         const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
         const pick = items => items[Math.floor(rand() * items.length)];
 
+        // Scaling can add samples to nearly straight segments. Try omitting
+        // interior controls in order of deviation per saved input. Recompute
+        // the actual sample count and wobble before accepting each removal.
+        function shorten(lines) {
+            const edits = [];
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                for (let j = 1; j + 1 < line.length; j++) {
+                    const a = line[j-1], p = line[j], b = line[j+1];
+                    const dx = b[0]-a[0], dy = b[1]-a[1];
+                    const t = ((p[0]-a[0])*dx + (p[1]-a[1])*dy) / (dx*dx + dy*dy);
+                    if (!(t > 0 && t < 1)) continue;
+                    const error = Math.hypot(p[0]-a[0]-t*dx, p[1]-a[1]-t*dy);
+                    if (error > .42) continue;
+                    const short = line.slice();
+                    short.splice(j, 1);
+                    const saved = sampled(line).length - sampled(short).length;
+                    if (saved > 0) edits.push({i, a, p, b, cost: error/saved});
+                }
+            }
+            edits.sort((x, y) => x.cost - y.cost);
+            for (const {i, a, p, b} of edits) {
+                const line = lines[i], j = line.indexOf(p);
+                // Skip adjacent edits whose error estimate is now stale.
+                if (line[j-1] !== a || line[j+1] !== b) continue;
+                const short = line.slice();
+                short.splice(j, 1);
+                if (!validEdit(short) || sampled(short).length >= sampled(line).length) continue;
+                if (render({char, strokes: [sampled(short)], wobbleOnly: true}).wobble > 0) continue;
+                lines[i] = short;
+                if (fits(lines)) break;
+            }
+        }
+
         let adjustX = 0, adjustY = 0;
         function evaluate(lines) {
             if (!fits(lines)) return null;
@@ -280,6 +314,7 @@
                 (cx + dx + (x*2.56-cx)*sx) / 2.56,
                 (cy + dy + (y*2.56-cy)*sy) / 2.56
             ]));
+            if (options.scaleStrokes && options.guidePixels && !fits(lines)) shorten(lines);
             if (!lines.every(validEdit)) continue;
             const trial = evaluate(lines);
             if (trial && (!best || trial.errors.length < best.errors.length)) best = trial;
