@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from xml.etree.ElementTree import fromstring
 
 from adaptive_score import (AdaptiveScore, CHROME_HAND_CATALOG, box, handwriting, load_handwriting,
-                            shape_for_target, valid_choice)
+                            shape_for_target, timed_handwriting, valid_choice)
 from duel import DUEL, main, play, session
 from handwriting_sheet import sheet, steps
 from tor_duel import Page
@@ -147,14 +147,17 @@ class AdaptiveTest(unittest.TestCase):
                 self.assertLessEqual(abs(result["score"] - t), 2)
                 self.assertIn("hand_target", result)
         for c, row in rows.items():
-            if "target_routes" not in row:
-                continue
-            for t in range(85, 96, 2):
-                self.assertIn(str(t), row["target_routes"])
-                result = shape_for_target(row, t)
+            options = row["target_routes"]
+            bands = [options[str(t)] for t in range(85, 96, 2)]
+            self.assertEqual(len({r[1] for r in bands}), 6, c)
+            for style, _, _, paths in bands:
+                result = timed_handwriting(c, paths, style)
+                self.assertIsNotNone(result, c)
                 self.assertEqual(result["lines"], len(row["handwriting"][0]), c)
                 self.assertLessEqual(result["points"], 500)
                 self.assertLessEqual(result["seconds"], 9)
+            best = min(abs(v[1] - 90) for v in options.values())
+            self.assertEqual(abs(shape_for_target(row, 90)["score"] - 90), best, c)
         self.assertNotIn("hand_target", shape_for_target(load_handwriting()["示"], 90))
 
     def test_invalid_form(self):
