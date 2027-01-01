@@ -83,12 +83,33 @@
         // center when moving between odd and even dimensions.
         let best = polish ? evaluate(paths) : null;
         if (w <= 7 || h <= 7) return null;
-        for (let t = 0; !polish && t < 180; t++) {
+        for (let t = 0; !polish && t < (options.scaleStrokes ? 30 : 180); t++) {
             const dx = (width-w) % 2 * .5 + (rand()-.5)*.36;
             const dy = (height-h) % 2 * .5 + (rand()-.5)*.36;
             const sx = (width-7 + (rand()-.5)*1.3) / (w-7);
             const sy = (height-7 + (rand()-.5)*1.3) / (h-7);
-            const lines = paths.map(line => line.map(([x, y]) => [
+            // Move the stroke centroid with the glyph. Back off the local
+            // scale if resampling introduces alternating turns.
+            const lines = options.scaleStrokes ? paths.map(line => {
+                const u = line.reduce((sum, p) => sum + p[0], 0) / line.length;
+                const v = line.reduce((sum, p) => sum + p[1], 0) / line.length;
+                const dxLine = (dx + (u*2.56-cx)*(sx-1)) / 2.56;
+                const dyLine = (dy + (v*2.56-cy)*(sy-1)) / 2.56;
+                let bestLine, least = Infinity;
+                for (const strength of [1, .9, .75, .4, 0]) {
+                    const candidate = line.map(([x, y]) => [
+                        x + dxLine + strength*(x-u)*(sx-1),
+                        y + dyLine + strength*(y-v)*(sy-1)
+                    ]);
+                    const {wobble} = render({char, strokes: [sampled(candidate)], pathOnly: true, layers});
+                    if (wobble < least) {
+                        bestLine = candidate;
+                        least = wobble;
+                    }
+                    if (!least) break;
+                }
+                return bestLine;
+            }) : paths.map(line => line.map(([x, y]) => [
                 (cx + dx + (x*2.56-cx)*sx) / 2.56,
                 (cy + dy + (y*2.56-cy)*sy) / 2.56
             ]));

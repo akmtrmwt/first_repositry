@@ -39,6 +39,18 @@ def reachable_bounds(actual, reference, goal):
     return bounds
 
 
+def closer_bounds(actual, reference, goal):
+    """Try up to three nearby integer crops that more than halve aspect error."""
+    def error(box):
+        return abs(box[0] * reference[1] / (box[1] * reference[0]) - 1)
+
+    threshold = .45 * error(actual)
+    candidates = (target_bounds([side, side], reference) for side in range(1, 257))
+    valid = (box for box in candidates if error(box) < threshold
+             and placement_ceiling(box, reference) >= goal)
+    return sorted(valid, key=lambda box: abs(max(box) - max(actual)))[:3]
+
+
 def rebalance(handle, row, candidates, goal, seed):
     """Try two independent near-centerline routes, including temporary score dips."""
     best = row
@@ -61,7 +73,7 @@ def rebalance(handle, row, candidates, goal, seed):
 
 
 def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=826591,
-           *, multi_start=False):
+           *, multi_start=False, scale_strokes=False):
     char = row["char"]
     if row["score"] >= goal:
         return row
@@ -70,6 +82,29 @@ def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=82
     params = dict(char=char, paths=row["paths"], bounds=bounds, speed=DUEL_SPEED, cells=True,
                   timed=True, budget=True, pointLimit=500, strokeLimit=MAX_DUEL_STROKES,
                   limit=9, plateau=True, reuseCanvas=True, variant=seed, rounds=rounds)
+    if scale_strokes:
+        best = row
+        for index, box in enumerate(closer_bounds(actual, reference["bounds"], goal)):
+            variant = (seed + ord(char) + 33051 * index) % 2**31 or 1
+            opts = dict(params, scaleStrokes=True, bounds=box, variant=variant)
+            trial = handle.evaluate(SCRIPT, opts)
+            if not trial:
+                continue
+            candidate = check(handle, char, trial["lines"])
+            if candidate and candidate["score"] > best["score"]:
+                best = candidate
+            if best["score"] >= goal:
+                break
+            if trial["remaining"] and polish:
+                extra = handle.evaluate(SCRIPT, dict(opts, paths=trial["lines"], polish=True,
+                                                     variant=variant + 17111, rounds=polish))
+                if extra:
+                    candidate = check(handle, char, extra["lines"])
+                    if candidate and candidate["score"] > best["score"]:
+                        best = candidate
+            if best["score"] >= goal:
+                break
+        return best
     # Leave room for short strokes. Only the final replay can replace the original.
     if row["lines"] > 62 or row["points"] > 435:
         compact = fit.rank_candidates(handle, dict(params, compact=True, deepCompact=True))
@@ -138,7 +173,11 @@ def main():
                         help="中心線の候補を最大2本、各5回の区画別探索で調整する")
     parser.add_argument("--trial-dir", type=Path, action="append",
                         help="保存済みの 文字.trial の lines を再採点し、区画別探索に使う（複数指定可）")
+    parser.add_argument("--scale-strokes", action="store_true",
+                        help="縦横比が近い最大3サイズで筆画ごとに拡縮を調整する")
     args = parser.parse_args()
+    if args.scale_strokes and (args.trial_dir or args.multi_start):
+        parser.error("--scale-strokes は --trial-dir や --multi-start と併用できません")
     if args.trial_dir and not all(d.is_dir() for d in args.trial_dir):
         parser.error("候補のディレクトリを確認してください")
     rows = load(args.catalog)
@@ -168,7 +207,7 @@ def main():
                     best = rebalance(handle, row, candidates, args.goal, args.seed)
                 else:
                     best = refine(handle, row, ref, args.goal, args.rounds, args.polish,
-                                  args.seed, multi_start=args.multi_start)
+                                  args.seed, multi_start=args.multi_start, scale_strokes=args.scale_strokes)
             finally:
                 handle.dispose()
             print(char, row["score"], best["score"], flush=True)
@@ -182,6 +221,8 @@ def main():
                 if prior["row"]["score"] >= best["score"]:
                     continue
             tag = f"aspect-{args.seed}-{args.rounds}-{args.polish}"
+            if args.scale_strokes:
+                tag = "strokes-" + tag
             if args.trial_dir or args.multi_start:
                 tag = f"rebalance-{'saved' if args.trial_dir else 'aspect'}-{args.seed}"
             state = dict(input=route_id(row), before=row["score"], row=best, stages=[tag])

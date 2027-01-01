@@ -21,6 +21,31 @@ class AspectFitTest(unittest.TestCase):
         self.assertEqual(fit.reachable_bounds([168, 168], ref, 99.89), [168, 168])
         self.assertEqual(fit.reachable_bounds([191, 191], ref, 99.90), [190, 190])
 
+    def test_closer_crops_keep_score_ceiling(self):
+        ref = [162, 172]
+        choices = fit.closer_bounds([170, 181], ref, 99.95)
+        self.assertEqual(choices, [[175, 186], [165, 175], [176, 187]])
+        self.assertTrue(all(fit.placement_ceiling(b, ref) >= 99.95 for b in choices))
+        self.assertEqual(fit.closer_bounds(ref, ref, 99.95), [])
+
+    @patch("aspect_fit.check")
+    def test_stroke_scaling_keeps_best_verified_trial(self, check):
+        winner = dict(self.row, score=99.95)
+        check.side_effect = [dict(self.row, score=99.91), winner]
+        self.assertIs(fit.refine(self.handle, self.row, self.ref, goal=99.95,
+                                 scale_strokes=True), winner)
+        first, second = [call.args[1] for call in self.handle.evaluate.call_args_list]
+        self.assertTrue(first["scaleStrokes"])
+        self.assertEqual(second["paths"], ["first"])
+        self.assertEqual((second["pointLimit"], second["strokeLimit"], second["limit"]), (500, 80, 9))
+
+    @patch("aspect_fit.check", return_value=None)
+    def test_stroke_scaling_rejects_invalid_routes(self, check):
+        self.handle.evaluate.side_effect = [None, dict(remaining=0, lines=["bad"]), None]
+        self.assertIs(fit.refine(self.handle, self.row, self.ref, goal=99.95,
+                                 scale_strokes=True), self.row)
+        check.assert_called_once_with(self.handle, "今", ["bad"])
+
     def setUp(self):
         self.row = dict(char="今", score=99.75, lines=11, points=263, paths=[[[5, 5], [25, 25]]])
         self.ref = dict(bounds=[180, 176])
