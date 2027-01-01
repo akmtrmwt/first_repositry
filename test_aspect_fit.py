@@ -139,6 +139,22 @@ class AspectFitTest(unittest.TestCase):
                                  multi_start=True), self.row)
         fit.fit.refine_projection.assert_not_called()
 
+    @patch("aspect_fit.check")
+    def test_outline_holds_size_and_only_keeps_verified_improvements(self, check):
+        check.side_effect = [dict(self.row, score=99.60), None]
+        result = fit.refine(self.handle, self.row, self.ref, goal=99.95,
+                            rounds=1750, polish=1800, local_outline=True)
+        self.assertIs(result, self.row)
+        first, second = [call.args[1] for call in self.handle.evaluate.call_args_list]
+        self.assertFalse(first["localOutline"])
+        self.assertTrue(second["localOutline"])
+        self.assertEqual(second["paths"], ["first"])
+        self.assertEqual([first["rounds"], second["rounds"]], [1750, 1800])
+        for params in (first, second):
+            self.assertEqual(params["bounds"], [178, 173])
+            self.assertEqual((params["pointLimit"], params["strokeLimit"], params["limit"]),
+                             (500, 80, 9))
+
     def test_stop_at_goal(self):
         self.assertIs(fit.refine(self.handle, self.row, self.ref, goal=99.75), self.row)
         self.handle.evaluate.assert_not_called()

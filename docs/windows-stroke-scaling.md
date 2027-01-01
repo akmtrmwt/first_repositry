@@ -32,3 +32,15 @@ python aspect_fit.py --scale-strokes --goal 99.95 --rounds 1800 --polish 1100 --
 `--scale-strokes` は中心線の不一致がゼロになっても目標未達の場合、縦横の走査線とインクが交わる回数をお手本に近づけ、続いてインクの重なりを改善する。後者では中心線、切り出し位置、幅と高さを固定し、制御点とその近傍だけを動かす。重なりの調整後に交差回数が変わることがあるので、最後にもう一度交差回数を調整する。
 
 各段階で全項目を再採点し、最も得点が高かった経路を残す。例えば「証」の試行では、中心線が一致した時点で98.91点だった。交差回数の差を減らすと99.71点になり、重なりの改善を加えて99.95点に達した。探索回数は各処理とも `--polish` で設定でき、0を指定すると追加調整を省略する。
+
+## 中心線のずれが数画素残った場合
+
+`--local-outline` は現在の描画サイズを固定する。まず中心線を合わせ、その後は最大2回、ずれが残った各画素の半径7画素以内で、お手本との輪郭の違いと濃度差を減らす。中心線の不一致数が同じ候補を輪郭で比較する。最終的には通常のルール6で各候補を再採点し、得点が上がった経路だけを採用する。輪郭の比較は探索用で、対戦の得点計算には加えない。
+
+「返」「好」の試験には次の旧経路を使った。上の手順でビルドしたライブラリを使う。
+
+```bash
+mkdir -p runs/repro-outline
+git show 0efa04d:profiles/site-windows.jsonl > runs/repro-outline/base.jsonl
+BIMOJI_FONT=runs/model.woff2 python aspect_fit.py --local-outline --goal 99.95 --rounds 1750 --polish 1800 --seed 299289 --chars 返好 --catalog runs/repro-outline/base.jsonl --root runs/repro-outline --library runs/repro-strokes/layout.so
+```

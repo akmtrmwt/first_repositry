@@ -157,11 +157,39 @@
         }
         if (!best) return null;
         const start = best.errors.length;
+        // Hold the neighborhood fixed for this pass so all candidates
+        // compare the same pixels. The skeleton remains the primary goal.
+        const outline = options.localOutline;
+        const region = new Set();
+        if (outline) {
+            for (const p of best.errors) {
+                for (let y = -7; y <= 7; y++) for (let x = -7; x <= 7; x++) {
+                    const i = p + x + y*128;
+                    if (x*x+y*y <= 49 && i >= 0 && i < target.length &&
+                        (p & 127)+x >= 0 && (p & 127)+x < 128) region.add(i);
+                }
+            }
+        }
+        function outlineCost(q) {
+            q.edges = [];
+            let cost = 0;
+            for (const p of region) {
+                const a = q.pixels[p], b = ref.pixels[p];
+                if ((a >= 115) !== (b >= 115)) {
+                    q.edges.push(p);
+                    cost += .75;
+                }
+                cost += .002*Math.abs(a-b);
+            }
+            q.cost = cost;
+        }
+        if (outline) outlineCost(best);
+        const cycle = outline ? 900 : 1800;
         let current = best;
         if (layers) layers.base = new Set(best.lines.map(sampled));
         const scale = Math.max(width, height) / 104;
         for (let t = 0; t < rounds && best.errors.length; t++) {
-            const p = pick(current.errors);
+            const p = pick(outline && current.edges.length && t%4 ? current.edges : current.errors);
             const tx = (current.origin[0] + width/2 + ((p&127)-63.5)*scale) / 2.56;
             const ty = (current.origin[1] + height/2 + ((p>>7)-63.5)*scale) / 2.56;
             const lines = current.lines.slice();
@@ -205,12 +233,17 @@
             if (!next) continue;
             // Periodically return to the best skeleton. The final route must
             // still improve the complete score, including the variable ink.
-            const temp = (polish ? .39 : .75) * (1 - (t%1800)/1800);
-            const gain = current.errors.length - next.errors.length;
+            const temp = (outline ? .59 : polish ? .39 : .75) * (1 - (t%cycle)/cycle);
+            let gain = current.errors.length - next.errors.length;
+            if (outline) {
+                outlineCost(next);
+                gain += (t%cycle < 570 ? .25 : .03) * (current.cost - next.cost);
+            }
             if (gain >= 0 || rand() < Math.exp(gain/temp)) {
                 current = next;
                 if (layers) layers.base = new Set(lines.map(sampled));
-                if (next.errors.length < best.errors.length) best = next;
+                if (next.errors.length < best.errors.length ||
+                    (outline && next.errors.length === best.errors.length && next.cost < best.cost)) best = next;
             }
             if (t % 1800 === 1799) current = best;
         }

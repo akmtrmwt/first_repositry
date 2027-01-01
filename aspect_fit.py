@@ -104,7 +104,7 @@ def finish_skeleton(handle, best, trial, opts, goal, rounds):
 
 
 def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=826591,
-           *, multi_start=False, scale_strokes=False):
+           *, multi_start=False, scale_strokes=False, local_outline=False):
     char = row["char"]
     if row["score"] >= goal:
         return row
@@ -113,6 +113,23 @@ def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=82
     params = dict(char=char, paths=row["paths"], bounds=bounds, speed=DUEL_SPEED, cells=True,
                   timed=True, budget=True, pointLimit=500, strokeLimit=MAX_DUEL_STROKES,
                   limit=9, plateau=True, reuseCanvas=True, variant=seed, rounds=rounds)
+    if local_outline:
+        # Hold the crop fixed. A closer outline can have a worse full score,
+        # so only keep it as a starting point until verified.
+        best = row
+        paths = row["paths"]
+        for step in range(3 if polish else 1):
+            opts = dict(params, paths=paths, bounds=actual, polish=True,
+                        localOutline=step > 0, rounds=polish if step else rounds,
+                        variant=seed + ord(char) + step * 23447)
+            trial = handle.evaluate(SCRIPT, opts)
+            if not trial:
+                break
+            best = finish_skeleton(handle, best, trial, opts, goal, polish)
+            if best["score"] >= goal or not trial["remaining"]:
+                break
+            paths = trial["lines"]
+        return best
     if scale_strokes:
         best = row
         for index, box in enumerate(closer_bounds(actual, reference["bounds"], goal)):
@@ -202,7 +219,11 @@ def main():
                         help="保存済みの 文字.trial の lines を再採点し、区画別探索に使う（複数指定可）")
     parser.add_argument("--scale-strokes", action="store_true",
                         help="縦横比が近い最大3サイズで筆画ごとに拡縮を調整する")
+    parser.add_argument("--local-outline", action="store_true",
+                        help="描画サイズを固定し、中心線のずれの周囲で輪郭を調整する")
     args = parser.parse_args()
+    if args.local_outline and (args.scale_strokes or args.trial_dir or args.multi_start):
+        parser.error("--local-outline は他の探索モードと併用できません")
     if args.scale_strokes and (args.trial_dir or args.multi_start):
         parser.error("--scale-strokes は --trial-dir や --multi-start と併用できません")
     if args.trial_dir and not all(d.is_dir() for d in args.trial_dir):
@@ -234,7 +255,8 @@ def main():
                     best = rebalance(handle, row, candidates, args.goal, args.seed)
                 else:
                     best = refine(handle, row, ref, args.goal, args.rounds, args.polish,
-                                  args.seed, multi_start=args.multi_start, scale_strokes=args.scale_strokes)
+                                  args.seed, multi_start=args.multi_start, scale_strokes=args.scale_strokes,
+                                  local_outline=args.local_outline)
             finally:
                 handle.dispose()
             print(char, row["score"], best["score"], flush=True)
@@ -248,6 +270,8 @@ def main():
                 if prior["row"]["score"] >= best["score"]:
                     continue
             tag = f"aspect-{args.seed}-{args.rounds}-{args.polish}"
+            if args.local_outline:
+                tag = "outline-" + tag
             if args.scale_strokes:
                 tag = "strokes-" + tag
             if args.trial_dir or args.multi_start:
