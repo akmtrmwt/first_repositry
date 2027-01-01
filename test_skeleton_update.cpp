@@ -33,6 +33,27 @@ int main() {
     target[0] = 1;
     if (skeletonWeight(target, 0) != 1) return 1;
     mt19937 gen(167);
+    // Compare the scanline shortcut with checking every pixel. Include
+    // identical strokes, shared ink, isolated dots and distant edits.
+    Ink a{}, b{};
+    for (int i = 0; i < 120; ++i) {
+        a.clear();
+        b.clear();
+        for (int j = 0; j < i; ++j) {
+            int x = gen() % 256, y = gen() % 256;
+            a.box.add(x, y);
+            b.box.add(x, y);
+            a.data[y * 256 + x] = 127;
+            b.data[y * 256 + x] = (j % 3 || i % 7 == 0) ? 127 : 255;
+        }
+        Box expected;
+        for (int p = 0; p < 65536; ++p)
+            if (a.data[p] != b.data[p]) expected.add(p % 256, p / 256);
+        Box actual = differenceBounds(a, b);
+        if (tie(actual.x, actual.y, actual.r, actual.b) !=
+            tie(expected.x, expected.y, expected.r, expected.b)) return 1;
+    }
+    gen.seed(167);
     int longer = 0, shorter = 0;
     for (int phase = 0; phase < 5; ++phase) {
         Img mask{};

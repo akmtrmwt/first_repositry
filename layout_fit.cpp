@@ -158,6 +158,22 @@ static void initThinningRules() {
     }
 }
 
+static Box differenceBounds(const Ink &alt, const Ink &old) {
+    Box box;
+    // Only the first and last changes in each scanline can extend the box.
+    const int x0 = min(alt.box.x, old.box.x), x1 = max(alt.box.r, old.box.r);
+    for (int y = min(alt.box.y, old.box.y); y <= max(alt.box.b, old.box.b); ++y) {
+        const Byte *a = alt.data.data() + y * 256, *b = old.data.data() + y * 256;
+        if (!memcmp(a + x0, b + x0, x1 - x0 + 1)) continue;
+        int first = x0, last = x1;
+        while (a[first] == b[first]) ++first;
+        while (a[last] == b[last]) --last;
+        box.add(first, y);
+        box.add(last, y);
+    }
+    return box;
+}
+
 // Store the baseline after every Zhang-Suen subpass. A changed pixel
 // influences only its eight neighbors during the next subpass.
 struct Skeleton {
@@ -613,9 +629,14 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
     vector<int> errors;
     auto collectErrors = [&]() {
         errors.clear();
-        for (int p = 0; p < 16384; p++)
-            if (sk.masks.back()[p] != gold.masks.back()[p])
-                errors.push_back(p);
+        const auto &have = sk.masks.back();
+        const auto &want = gold.masks.back();
+        // Skip identical runs without changing the order used by the RNG.
+        for (int start = 0; start < 16384; start += 32) {
+            if (!memcmp(have.data() + start, want.data() + start, 32)) continue;
+            for (int p = start; p < start + 32; ++p)
+                if (have[p] != want[p]) errors.push_back(p);
+        }
     };
     if (matchSkeleton) {
         Img model{};
@@ -772,13 +793,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
         if (alt.points < 2 || total + alt.points - old.points > 500 ||
             len + alt.length - old.length > 570 * (9 - .05 * n))
             continue;
-        Box box;
-        for (int y = min(alt.box.y, old.box.y); y <= max(alt.box.b, old.box.b); y++)
-            for (int x = min(alt.box.x, old.box.x); x <= max(alt.box.r, old.box.r); x++) {
-                int p = y * 256 + x;
-                if (alt.data[p] != old.data[p])
-                    box.add(x, y);
-            }
+        Box box = differenceBounds(alt, old);
         if (box.r < 0)
             continue;
         Box region;
@@ -823,6 +838,14 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                     int p = 128 * y + x, k = idx[p];
                     if (k < 0 || k >= 65536 - 257)
                         continue;
+                    // Only skip if both inputs are identical to the original
+                    // four pixels. On a previous edit the interpolation order
+                    // can still affect tie-breaking even at equal opacities.
+                    if (matchSkeleton && !memcmp(paper.data()+k, base.data()+k, 2) &&
+                        !memcmp(paper.data()+k+256, base.data()+k+256, 2) &&
+                        !memcmp(accepted.data()+k, base.data()+k, 2) &&
+                        !memcmp(accepted.data()+k+256, base.data()+k+256, 2))
+                        continue;
                     double difference = delta(p);
                     if (paired && difference == 0)
                         continue;
@@ -835,6 +858,10 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                                (1 - fy[y]) * ((1 - fx[x]) * dif(k) + fx[x] * dif(k + 1)) +
                                fy[y] * ((1 - fx[x]) * dif(k + 256) + fx[x] * dif(k + 257));
                     u = clamp(u, 0., 255.);
+                    if (matchSkeleton) {
+                        area += fabs(v - ref[p]) - fabs(u - ref[p]);
+                        continue;
+                    }
                     gain += args[8 + p] * ((v > 20 ? v : 0) - (u > 20 ? u : 0));
                     // A first-order gradient overestimates large moves away from the baseline.
                     gain -= (centerFirst ? 3e-10 : 7e-10) * (v - u) * (v + u - 2 * pixels[p]);
