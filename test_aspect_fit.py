@@ -41,10 +41,13 @@ class AspectFitTest(unittest.TestCase):
 
     @patch("aspect_fit.check", return_value=None)
     def test_stroke_scaling_rejects_invalid_routes(self, check):
-        self.handle.evaluate.side_effect = [None, dict(remaining=0, lines=["bad"]), None]
+        self.handle.evaluate.side_effect = [None, dict(remaining=0, lines=["bad"]), None, None, None, None]
         self.assertIs(fit.refine(self.handle, self.row, self.ref, goal=99.95,
                                  scale_strokes=True), self.row)
         check.assert_called_once_with(self.handle, "今", ["bad"])
+        initial, retry = [call.args[1] for call in self.handle.evaluate.call_args_list[:2]]
+        self.assertNotIn("correctScale", initial)
+        self.assertEqual(retry, dict(initial, correctScale=True))
 
     @patch("aspect_fit.check")
     def test_ink_polish_can_require_a_second_crossing_repair(self, check):

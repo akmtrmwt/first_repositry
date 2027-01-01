@@ -180,6 +180,9 @@ def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=82
             opts = dict(params, scaleStrokes=True, bounds=box, variant=variant)
             trial = handle.evaluate(SCRIPT, opts)
             if not trial:
+                # Reuse the same draws so only the feedback term changes.
+                trial = handle.evaluate(SCRIPT, dict(opts, correctScale=True))
+            if not trial:
                 continue
             best = finish_skeleton(handle, best, trial, opts, goal, polish)
             if best["score"] >= goal:

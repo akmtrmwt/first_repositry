@@ -13,10 +13,21 @@
         const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
         const pick = items => items[Math.floor(rand() * items.length)];
 
+        let adjustX = 0, adjustY = 0;
         function evaluate(lines) {
             if (!fits(lines)) return null;
             const {path, wobble} = render({char, strokes: lines.map(sampled), pathOnly: true, layers});
-            if (wobble > 0 || path.bounds[0] !== width || path.bounds[1] !== height) return null;
+            if (wobble > 0) return null;
+            if (path.bounds[0] !== width || path.bounds[1] !== height) {
+                // Resampling can shorten the extremal stroke. Feed the measured
+                // size error back into the next proposal, independently per axis.
+                if (options.correctScale) {
+                    const adjust = (v, gap) => Math.min(8, Math.max(-8, v + .7 * gap));
+                    adjustX = adjust(adjustX, width - path.bounds[0]);
+                    adjustY = adjust(adjustY, height - path.bounds[1]);
+                }
+                return null;
+            }
             const active = features(path, null, true);
             const hits = new Uint8Array(128 * 128);
             const errors = [];
@@ -232,8 +243,8 @@
         for (let t = 0; !polish && t < (options.scaleStrokes ? 30 : 180); t++) {
             const dx = (width-w) % 2 * .5 + (rand()-.5)*.36;
             const dy = (height-h) % 2 * .5 + (rand()-.5)*.36;
-            const sx = (width-7 + (rand()-.5)*1.3) / (w-7);
-            const sy = (height-7 + (rand()-.5)*1.3) / (h-7);
+            const sx = (width-7 + adjustX + (rand()-.5)*1.3) / (w-7);
+            const sy = (height-7 + adjustY + (rand()-.5)*1.3) / (h-7);
             // Move the stroke centroid with the glyph. Back off the local
             // scale if resampling introduces alternating turns.
             const lines = options.scaleStrokes ? paths.map(line => {

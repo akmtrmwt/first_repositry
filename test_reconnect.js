@@ -73,3 +73,16 @@ const scaled = fit(({wobbleOnly, layers}) => {
     validEdit: line => line[1][0] - line[0][0] >= .25});
 assert.ok(scaled);
 assert.ok(scaled.lines[0][1][0] - scaled.lines[0][0][0] >= .25);
+
+// A fixed 4px undershoot cannot be corrected by subpixel jitter alone.
+function undershoot(correctScale) {
+    return fit(({wobbleOnly, layers, strokes}) => {
+        if (wobbleOnly) return {wobble: 0};
+        const path = raster(true);
+        if (layers && strokes[0][1][0] - strokes[0][0][0] < 10.1) path.bounds[0] -= 4;
+        return {path, wobble: 0};
+    }, {char: "東", paths: [[[20, 40], [30, 40]]], maxLines: 1,
+        bounds: [176, 176], variant: 1, rounds: 0, scaleStrokes: true, correctScale});
+}
+assert.equal(undershoot(false), null);
+assert.equal(undershoot(true).remaining, 0);
