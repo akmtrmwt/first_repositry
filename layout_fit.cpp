@@ -661,6 +661,25 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
         weights.fill(1);
         for (int p : errors) weights[p] = skeletonWeight(gold.masks.back(), p);
     }
+#ifdef BIMOJI_TIP_INK
+    static_assert(prioritizeTips, "BIMOJI_TIP_INK requires BIMOJI_PRIORITY_TIPS");
+    // Bias early moves toward the unthinned reference around missing endpoints.
+    // Overlapping disks take the larger weight rather than double counting.
+    Img localMask{};
+    if (matchSkeleton) {
+        for (int p : errors) {
+            if (weights[p] <= 1) continue;
+            for (int dy = -4; dy <= 4; dy++)
+                for (int dx = -4; dx <= 4; dx++) {
+                    int x = (p & 127) + dx, y = (p >> 7) + dy;
+                    int r2 = dx * dx + dy * dy;
+                    if (x < 0 || x >= 128 || y < 0 || y >= 128 || r2 > 16) continue;
+                    int at = y * 128 + x;
+                    localMask[at] = max<int>(localMask[at], r2 <= 5 ? 4 : r2 <= 10 ? 2 : 1);
+                }
+        }
+    }
+#endif
     auto mismatchCost = [&]() {
         if (!prioritizeTips) return int(errors.size());
         int cost = 0;
@@ -842,6 +861,9 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
         Img m = mask;
         Box change;
         double area = 0, gain = 0;
+#ifdef BIMOJI_TIP_INK
+        double localLoss = 0;
+#endif
         if (valid)
             for (int y = max(10, region.y); y <= min(117, region.b); y++)
                 for (int x = max(10, region.x); x <= min(117, region.r); x++) {
@@ -870,6 +892,13 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                     u = clamp(u, 0., 255.);
                     if (matchSkeleton) {
                         area += fabs(v - ref[p]) - fabs(u - ref[p]);
+#ifdef BIMOJI_TIP_INK
+                        if (localMask[p]) {
+                            int want = ref[p] >= 115;
+                            localLoss += localMask[p] * ((m[p] != want) - (mask[p] != want)
+                                + .21 * (fabs(v - ref[p]) - fabs(u - ref[p])) / 255.);
+                        }
+#endif
                         continue;
                     }
                     gain += args[8 + p] * ((v > 20 ? v : 0) - (u > 20 ? u : 0));
@@ -903,6 +932,13 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                 score -= (step % 3300 < 2000 ? .83 : .36) * progress;
                 if (fewest >= tipWeight) temp *= .72;
             }
+#ifdef BIMOJI_TIP_INK
+            if (fewest >= tipWeight) {
+                double alpha = 1. - double(step % 3300) / 3300;
+                score += localLoss * alpha * .87;
+                temp += .46 * alpha;
+            }
+#endif
             if (score > 0 && randf() > exp(-score / temp)) {
                 copyBox(paper, accepted);
                 continue;
