@@ -28,6 +28,66 @@
             return {lines, errors, origin: path.origin, bounds: path.bounds, pixels: path.pixels};
         }
 
+        // Rule 6 counts groups of at least 32 ink pixels joined within
+        // two pixels. The normalized mask has a blank border.
+        function components(pixels) {
+            const labels = new Int32Array(pixels.length);
+            const steps = [-256, -129, -128, -127, -2, -1, 1, 2, 127, 128, 129, 256];
+            let count = 0;
+            for (let p = 0; p < pixels.length; p++) {
+                if (pixels[p] < 115 || labels[p]) continue;
+                const queue = [p];
+                labels[p] = -1;
+                for (let i = 0; i < queue.length; i++) {
+                    for (const step of steps) {
+                        const q = queue[i] + step;
+                        if (!labels[q] && pixels[q] >= 115) {
+                            labels[q] = -1;
+                            queue.push(q);
+                        }
+                    }
+                }
+                if (queue.length >= 32) {
+                    count++;
+                    for (const q of queue) labels[q] = count;
+                }
+            }
+            return {count, labels};
+        }
+
+        // Probe short strokes beside gaps that close at radius three.
+        // Only accept a real redraw with the same skeleton and fewer groups.
+        function reconnect(base) {
+            if (base.lines.length >= strokeLimit) return null;
+            const {count, labels} = components(base.pixels);
+            if (count < 2 || count <= components(ref.pixels).count) return null;
+            const scale = Math.max(width, height) / 104;
+            let attempts = 0;
+            for (let p = 0; p < labels.length; p++) {
+                if (labels[p] <= 0) continue;
+                for (const step of [3, 126, 130, 254, 255, 257, 258, 384]) {
+                    const q = p + step;
+                    if (!(labels[q] > 0) || labels[p] === labels[q]) continue;
+                    for (let j = 0; j < 100; j++) {
+                        if (++attempts > rounds) return null;
+                        const anchor = j % 2 ? p : q;
+                        const angle = j * 2.39996, radius = 3.6 * Math.sqrt(j / 100);
+                        const u = (anchor & 127) - 63.5 + radius * Math.cos(angle);
+                        const v = (anchor >> 7) - 63.5 + radius * Math.sin(angle);
+                        const x = (base.origin[0] + width / 2 + u * scale) / 2.56;
+                        const y = (base.origin[1] + height / 2 + v * scale) / 2.56;
+                        const dx = .16 * Math.cos(3 * angle), dy = .16 * Math.sin(3 * angle);
+                        const dot = [[x-dx, y-dy], [x+dx, y+dy]];
+                        if (!validEdit(dot)) continue;
+                        const trial = evaluate(base.lines.concat([dot]));
+                        if (trial && !trial.errors.length && components(trial.pixels).count < count)
+                            return trial;
+                    }
+                }
+            }
+            return null;
+        }
+
         // Use the same crossing counts as the main search.
         // Preserve the exact skeleton while reducing horizontal and vertical
         // crossing differences beyond the rule-6 allowance.
@@ -45,8 +105,11 @@
             let current = evaluate(lines);
             if (!current || current.errors.length) return null;
             const start = ratio(current.pixels);
-            let value = start;
             if (layers) layers.base = new Set(lines.map(sampled));
+            const joined = reconnect(current);
+            if (joined) current = joined;
+            let value = ratio(current.pixels);
+            if (layers) layers.base = new Set(current.lines.map(sampled));
             for (let t = 0; t < rounds && value > .119; t++) {
                 const next = current.lines.slice();
                 const i = Math.floor(rand() * next.length), line = next[i].slice();
@@ -72,7 +135,7 @@
                 value = score;
                 if (layers) layers.base = new Set(next.map(sampled));
             }
-            return value < start ? {lines: current.lines, start, ratio: value} : null;
+            return joined || value < start ? {lines: current.lines, start, ratio: value} : null;
         }
         // Rule 6 still discounts an exact skeleton if ink overlap is low.
         // Move nearby controls together, retaining the exact crop and thinning.
