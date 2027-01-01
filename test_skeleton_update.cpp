@@ -4,6 +4,18 @@
 
 int main() {
     initThinningRules();
+    Img target{};
+    int p = 64 * 128 + 64;
+    target[p] = 1;
+    if (skeletonWeight(target, p) != 1) return 1;
+    target[p + 129] = 1;
+    if (skeletonWeight(target, p) != tipWeight || skeletonWeight(target, p + 1) != 1)
+        return 1;
+    target[p - 1] = 1;
+    if (skeletonWeight(target, p) != 1 || skeletonWeight(target, p - 1) != tipWeight)
+        return 1;
+    target[0] = 1;
+    if (skeletonWeight(target, 0) != 1) return 1;
     mt19937 gen(167);
     int longer = 0, shorter = 0;
     for (int phase = 0; phase < 5; ++phase) {

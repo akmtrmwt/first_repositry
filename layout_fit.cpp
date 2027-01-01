@@ -368,6 +368,24 @@ struct Grid {
         return s + 4 * worst;
     }
 };
+// An optional proposal heuristic, independent of the final rule 6 score.
+// Only missing tips in the starting mask receive extra weight. Freeze
+// these weights so all moves are measured against the same objective.
+#ifdef BIMOJI_PRIORITY_TIPS
+constexpr bool prioritizeTips = true;
+#else
+constexpr bool prioritizeTips = false;
+#endif
+static constexpr int tipWeight = 13;
+static int skeletonWeight(const Img &target, int p) {
+    const int x = p % 128, y = p / 128;
+    if (!target[p] || !x || !y || x == 127 || y == 127) return 1;
+    int neighbors = 0;
+    for (int offset : {-129, -128, -127, -1, 1, 127, 128, 129})
+        neighbors += target[p + offset];
+    return neighbors == 1 ? tipWeight : 1;
+}
+
 static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *ref,
                                  Byte *stamps, double *args, double *target, int seed, int steps,
                                  double goal, double *out, int variants, bool centerFirst, bool focusCell = false,
@@ -571,7 +589,18 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
         sk.countInk();
         collectErrors();
     }
-    size_t fewest = errors.size();
+    Img weights;
+    if (prioritizeTips && matchSkeleton) {
+        weights.fill(1);
+        for (int p : errors) weights[p] = skeletonWeight(gold.masks.back(), p);
+    }
+    auto mismatchCost = [&]() {
+        if (!prioritizeTips) return int(errors.size());
+        int cost = 0;
+        for (int p : errors) cost += weights[p];
+        return cost;
+    };
+    int fewest = mismatchCost();
     for (int step = 0; step < steps; step++) {
         if (matchSkeleton ? errors.empty() : cost(grid, overlap) + wobble(reversal, turns) <= goal)
             break;
@@ -593,7 +622,8 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                       (args[3] + args[5] * .5 + ((p >> 7) - 63.5) * scale) / 2.56};
             // Reservoir sample one control in the neighborhood.
             int found = 0;
-            const double reach = step % 6 == 0 ? 6.5 : 3.8;
+            const double reach = prioritizeTips ? (step % 6 == 0 ? 5.2 : 2.8)
+                                                : (step % 6 == 0 ? 6.5 : 3.8);
             for (int u = 0; u < n; u++)
                 for (int v = 0; v < lengths[u]; v++) {
                     Point d = routes[u][v] - loc;
@@ -813,11 +843,14 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
             for (int y = affected.y; y <= affected.b; y++)
                 for (int x = affected.x; x <= affected.r; x++) {
                     int p = y * 128 + x;
-                    deltaCount += (candidate[p] != want[p]) - (sk.masks.back()[p] != want[p]);
+                    int changeCost = (candidate[p] != want[p]) - (sk.masks.back()[p] != want[p]);
+                    deltaCount += prioritizeTips ? weights[p] * changeCost : changeCost;
                 }
             // Ink is a tie breaker. Periodic reheating lets the search
             // leave a local minimum, while winner retains the best mask.
-            double temp = .65 - .61 * double(step % 2600) / 2600;
+            double temp = prioritizeTips
+                ? (fewest >= tipWeight ? 1.65 : .71) * (1 - double(step % 3300) / 3520)
+                : .65 - .61 * double(step % 2600) / 2600;
             double score = deltaCount + clamp(area / 2400., -.48, .48);
             if (score > 0 && randf() > exp(-score / temp)) {
                 copyBox(paper, accepted);
@@ -834,8 +867,9 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
                 mask = m;
                 sk.commit(mask, change);
                 collectErrors();
-                if (errors.size() < fewest) {
-                    fewest = errors.size();
+                int costAfter = mismatchCost();
+                if (costAfter < fewest) {
+                    fewest = costAfter;
                     winner = routes;
                 }
             }
