@@ -233,7 +233,7 @@
                         x + dxLine + strength*(x-u)*(sx-1),
                         y + dyLine + strength*(y-v)*(sy-1)
                     ]);
-                    const {wobble} = render({char, strokes: [sampled(candidate)], pathOnly: true, layers});
+                    const {wobble} = render({char, strokes: [sampled(candidate)], wobbleOnly: true});
                     if (wobble < least) {
                         bestLine = candidate;
                         least = wobble;
