@@ -153,3 +153,21 @@ python aspect_fit.py --restart-skeleton --goal 99.95 --rounds 14300 --seed 67492
 `-DBIMOJI_GLOBAL_TRIPLES` に `-DBIMOJI_EDIT_BEAM` を追加すると、同じ呼び出し方で最大7か所の変更を組み合わせる。各段階で上位420候補から編集順序だけが違う重複を除き、最大86通りを次の段階へ残す。途中で一時的に損失が増える組み合わせも探索する。最終的な選択では通常の再採点で得点が上がることを確認する。
 
 「頭」の候補は補修で96.35点から99.85点になり、その後の探索2回で99.94点、99.95点になった。筆画の変形、外周調整と併用し、各回12,500試行、乱数シードは `4998151 + ord(文字) + 27011 * k`（初回 k=0）、奇数回の k では補間点も調整した。「競」「頭」「麦」の3字で再実行し、99.95点と保存済みの経路IDの一致を確認した。
+
+### 既存経路の中心線を別の描画サイズで再現する
+
+「片」の旧経路は、描画範囲が155×169画素のとき、Layout が99.964点、Agreement が99.982点に達しても、サイズ補正で上限が99.93点になっていた。166×181画素に変えて元の中心線を再現すると、99.95点に達した。
+
+`--transfer-centerline 幅 高さ` は、現在の描画を128×128画素に正規化した中心線を探索の目安にする。候補を指定サイズで描き直し、中心線のずれを減らす。指定サイズから外れた候補は除外し、Windowsのお手本で再採点して元の点数を超えた経路だけを保存する。通常の高得点経路向けのオフライン探索で、対戦時の `--adaptive` の筆順には影響しない。
+
+旧経路からの再現例（リポジトリ直下で Bash を使用）
+
+```bash
+mkdir -p runs/transfer-example
+git show b96e7b0:profiles/site-windows.jsonl > runs/transfer-example/before.jsonl
+g++ -std=c++17 -O3 -shared -fPIC -DBIMOJI_VARY_STROKES -DBIMOJI_SLIDE_EDGES \
+  -DBIMOJI_GLOBAL_TRIPLES -DBIMOJI_EDIT_BEAM layout_fit.cpp -o runs/transfer-example/search.so
+python aspect_fit.py --catalog runs/transfer-example/before.jsonl \
+  --library runs/transfer-example/search.so --root runs/transfer-example/results \
+  --goal 99.95 --chars 片 --transfer-centerline 166 181 --seed 1035841 --rounds 13700 --polish 700
+```

@@ -10,6 +10,23 @@ from site_catalog import WINDOWS_CATALOG, load, route_id
 
 
 class PrepareTest(unittest.TestCase):
+    def test_native_skeleton_uses_guide_without_changing_reference(self):
+        row = load(WINDOWS_CATALOG)["片"]
+        mask = fit.np.zeros((128, 128), dtype=fit.np.uint8)
+        mask[30:80, 40:46] = 255
+        guide = fit.np.roll(mask, 5, axis=1)
+        ref = dict(bounds=[20, 180], pixels=mask.copy())
+        image = dict(bounds=[20, 180], origin=[100, 20], pixels=fit.base64.b64encode(mask))
+        stamps = fit.np.empty((128, 128, 10, 10), dtype=fit.np.uint8)
+        with patch.object(fit.j, "models", {"片": ref}, create=True), \
+                patch.object(fit, "render_path", return_value=image), \
+                patch.object(fit, "fit", create=True), patch.object(fit, "fine_fit"), \
+                patch.object(fit, "stamps", stamps, create=True), \
+                patch.object(fit, "skeleton_fit") as native:
+            fit.propose(None, row, 123, 1, .0001, False, skeleton=True, guide_pixels=guide)
+            self.assertEqual(native.call_args.args[4], guide.ctypes.data)
+            fit.np.testing.assert_array_equal(ref["pixels"], mask)
+
     def test_subdivide_exposes_mouse_samples(self):
         line = [[10, 12], [24, 20], [24, 20], [24, 28]]
         expanded = fit.subdivide(line)

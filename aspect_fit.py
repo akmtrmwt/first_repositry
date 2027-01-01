@@ -249,6 +249,59 @@ def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=82
     return best
 
 
+def transfer_centerline(handle, row, bounds, goal, rounds, polish, seed):
+    """Fit the current ink's skeleton to a different crop. Score on the Windows model."""
+    char = row["char"]
+    image = fit.render_path(handle, samples(row["paths"], DUEL_SPEED, char=char))
+    pixels = np.frombuffer(base64.b64decode(image["pixels"]), np.uint8).reshape(128, 128)
+    target = thin(pixels/255)
+    opts = dict(char=char, bounds=bounds, speed=DUEL_SPEED, cells=True,
+                timed=True, budget=True, pointLimit=500, strokeLimit=MAX_DUEL_STROKES,
+                limit=9, plateau=True, reuseCanvas=True)
+    best = row
+
+    def assess(paths):
+        nonlocal best
+        trial = check(handle, char, paths)
+        if trial is None:
+            return None
+        errors, box = skeleton_distance(handle, trial, target)
+        if box != bounds:
+            return None
+        if trial["score"] > best["score"]:
+            best = trial
+        return errors, trial
+
+    for attempt in range(5):
+        variant = (seed + 71503*attempt) % 2**31
+        proposal = handle.evaluate(SCRIPT, dict(opts, paths=row["paths"], variant=variant,
+                                                guidePixels=np.flatnonzero(target).tolist(),
+                                                rounds=0, scaleStrokes=True, correctScale=True))
+        current = assess(proposal["lines"]) if proposal else None
+        if current is None:
+            continue
+        errors, source = current
+        for step in range(5):
+            if not errors or best["score"] >= goal:
+                break
+            paths, = fit.propose(handle, source, (variant+1901*step) % 2**31, rounds,
+                                 .0001, False, skeleton=True, guide_pixels=pixels)
+            candidate = assess(paths)
+            if candidate and (candidate[0], -candidate[1]["score"]) <= (errors, -source["score"]):
+                errors, source = candidate
+        if best["score"] >= goal:
+            break
+        if errors <= 3 and polish:
+            repaired = handle.evaluate(SCRIPT, dict(opts, paths=source["paths"], polish=True,
+                                                    repairCrossings=True, keepCenterline=True,
+                                                    variant=variant, rounds=polish))
+            if repaired:
+                assess(repaired["lines"])
+        if best["score"] >= goal or not errors:
+            break
+    return best
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=Path, default=WINDOWS_CATALOG)
@@ -269,7 +322,15 @@ def main():
                         help="描画サイズを固定し、中心線のずれの周囲で輪郭を調整する")
     parser.add_argument("--restart-skeleton", action="store_true",
                         help="中心線の不一致画素の周辺を異なる開始条件で最大12回探索する")
+    parser.add_argument("--transfer-centerline", metavar=("WIDTH", "HEIGHT"), type=int, nargs=2,
+                        help="現在の経路の中心線を指定サイズで再現し、Windows のお手本で再採点する")
     args = parser.parse_args()
+    if args.transfer_centerline:
+        if (args.restart_skeleton or args.local_outline or args.scale_strokes or args.trial_dir
+                or args.multi_start or len(args.chars) != 1):
+            parser.error("--transfer-centerline は単独で1字に対して指定してください")
+        if not all(1 <= v <= 256 for v in args.transfer_centerline):
+            parser.error("描画範囲の幅と高さは1〜256で指定してください")
     if args.restart_skeleton and (args.local_outline or args.scale_strokes or args.trial_dir or args.multi_start):
         parser.error("--restart-skeleton は他の探索モードと併用できません")
     if args.local_outline and (args.scale_strokes or args.trial_dir or args.multi_start):
@@ -284,8 +345,8 @@ def main():
     if args.rounds < 1 or args.polish < 0 or not 0 < args.seed < 2**31:
         parser.error("探索回数と乱数シードを確認してください")
     args.root.mkdir(parents=True, exist_ok=True)
-    fit.init(args.library, ROOT / "runs/inv990/custom.json", fine_brush=args.restart_skeleton,
-             normal_brush=not args.restart_skeleton)
+    fine = args.restart_skeleton or bool(args.transfer_centerline)
+    fit.init(args.library, ROOT / "runs/inv990/custom.json", fine_brush=fine, normal_brush=not fine)
     try:
         for char in dict.fromkeys(args.chars):
             row = rows[char]
@@ -294,7 +355,10 @@ def main():
             ref = fit.j.models[char]
             handle = fit.j.bind(fit.j.render, char, ref)
             try:
-                if args.restart_skeleton:
+                if args.transfer_centerline:
+                    best = transfer_centerline(handle, row, args.transfer_centerline, args.goal,
+                                               args.rounds, args.polish, args.seed)
+                elif args.restart_skeleton:
                     best = restart_skeleton(handle, row, ref, args.goal, args.rounds,
                                             args.polish, args.seed)
                 elif args.trial_dir:
@@ -324,6 +388,9 @@ def main():
                 if prior["row"]["score"] >= best["score"]:
                     continue
             tag = f"aspect-{args.seed}-{args.rounds}-{args.polish}"
+            if args.transfer_centerline:
+                width, height = args.transfer_centerline
+                tag = f"transfer-{width}x{height}-" + tag
             if args.restart_skeleton:
                 tag = "restart-" + tag
             if args.local_outline:

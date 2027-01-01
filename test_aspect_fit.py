@@ -193,6 +193,35 @@ class AspectFitTest(unittest.TestCase):
         self.assertIs(result, self.row)
         self.handle.evaluate.assert_not_called()
 
+    @patch("aspect_fit.skeleton_distance")
+    @patch("aspect_fit.fit.propose")
+    @patch("aspect_fit.check")
+    def test_transfer_keeps_real_score_and_crop(self, check, propose, distance):
+        mask = bytearray(128*128)
+        mask[50*128+40] = 255
+        fit.fit.render_path.return_value = {"pixels": fit.base64.b64encode(mask)}
+        bounds = [166, 181]
+        distance.side_effect = [(2, bounds), (0, [165, 181]), (0, bounds)]
+        winner = dict(self.row, score=99.94)
+        check.side_effect = [winner, dict(self.row, score=99.95), dict(self.row, score=99.72)]
+        propose.return_value = [self.row["paths"]]
+        result = fit.transfer_centerline(self.handle, self.row, bounds, 99.95, 100, 0, 123)
+        self.assertIs(result, winner)
+        self.assertEqual(propose.call_count, 2)
+        opts = self.handle.evaluate.call_args.args[1]
+        self.assertEqual(opts["guidePixels"], [50*128+40])
+        self.assertEqual((opts["pointLimit"], opts["strokeLimit"], opts["limit"]), (500, 80, 9))
+        self.assertEqual(propose.call_args.kwargs["guide_pixels"].tobytes(), mask)
+
+    @patch("aspect_fit.check", return_value=None)
+    def test_transfer_rejects_invalid_routes(self, check):
+        fit.fit.render_path.return_value = {"pixels": fit.base64.b64encode(bytes(128*128))}
+        self.handle.evaluate.side_effect = None
+        self.handle.evaluate.return_value = dict(lines=["invalid"])
+        self.assertIs(fit.transfer_centerline(self.handle, self.row, [166, 181],
+                                             99.95, 100, 0, 123), self.row)
+        self.assertEqual(check.call_count, 5)
+
     def test_stop_at_goal(self):
         self.assertIs(fit.refine(self.handle, self.row, self.ref, goal=99.75), self.row)
         self.handle.evaluate.assert_not_called()

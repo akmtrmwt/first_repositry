@@ -113,7 +113,7 @@ def render_path(handle, data):
 
 
 def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False, project=False, mixed=False,
-            skeleton=False):
+            skeleton=False, guide_pixels=None):
     validate(row)
     char = row["char"]
     data = samples(row["paths"], DUEL_SPEED, char=char)
@@ -150,7 +150,6 @@ def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False,
     variants = 4 if paired else 1
     points = np.tile(points, (variants, 1))
     stats = np.zeros(4)
-    buffers = (lengths, points, pixels, target, stamps, args, hist)
     search = center_fit if center else cell_fit if cell else fit
     if project:
         search = (mixed_fit if mixed else projection_fit) if cell else recover_fit
@@ -163,10 +162,17 @@ def propose(handle, row, seed, steps, goal, paired, *, center=False, cell=False,
     if skeleton:
         if paired or fine_fit is None or skeleton_fit is None:
             raise ValueError("Skeleton restarts need a rebuilt library, fine brush and one proposal")
+        # Override only the intermediate thinning objective. Agreement, layout
+        # and the final score always use the unmodified reference.
+        if guide_pixels is not None:
+            if guide_pixels.shape != (128, 128) or guide_pixels.dtype != np.uint8:
+                raise ValueError("Expected a 128 by 128 uint8 guide")
+            target = np.ascontiguousarray(guide_pixels)
         search = skeleton_fit
         extra = ()
     if search is None:
         raise ValueError("Rebuild layout_fit.cpp for this search mode")
+    buffers = (lengths, points, pixels, target, stamps, args, hist)
     search(len(lengths), *(z.ctypes.data for z in buffers), seed, steps, goal, stats.ctypes.data, variants, *extra)
     return [[line.tolist() for line in np.split(proposal, lengths.cumsum()[:-1])]
             for proposal in np.split(points, variants)]

@@ -6,7 +6,7 @@
     return search(render, {...options, graph: {fitAspect}});
 
     function fitAspect({ref, features, sampled, fits, validEdit, layers, crossings, rasterScorer}) {
-        let gold = features(ref, null, true);
+        let gold = options.guidePixels ?? features(ref, null, true);
         const target = new Uint8Array(128 * 128);
         for (const p of gold) target[p] = 1;
         let seed = variant;
