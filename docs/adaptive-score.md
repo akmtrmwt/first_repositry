@@ -1,6 +1,6 @@
 # 勝敗に合わせて目標点を変える連戦
 
-Tor Browser の接続を確認してから、まず練習対戦で1字75点の描画を試せます。
+既定は Tor Browser です。Google Chrome で実行するときは各対戦コマンドに `--browser chrome` を追加します。[接続確認](duel.md)を済ませてから、まず練習対戦で1字75点の描画を試せます。
 
 ```powershell
 python duel.py --check

@@ -1,8 +1,35 @@
 # 全国対戦の観戦と初戦の記録
 
+## 対戦ブラウザの選択
+
+`duel.py` と `series_report.py` は `--browser tor`（既定）と `--browser chrome` に対応。起動できない場合は停止し、他のブラウザへ自動では切り替えない。以降の対戦コマンドでも同じオプションを指定する。戦績ファイルは両方で共通。
+
+### Windows で Google Chrome を使う
+
+[Google Chrome](https://www.google.com/chrome/) を最新版に更新し、リポジトリ直下の PowerShell で実行する。Chrome では Tor を経由せず接続する。Playwright 付属の Chromium だけでは起動できない。
+
+```powershell
+python -m pip install -r requirements.txt
+python duel.py --browser chrome --check
+```
+
+`--check` は画面の確認だけで申し込まない。練習対戦を1回行う場合は次を使う。
+
+```powershell
+python duel.py --browser chrome --practice-once --show
+```
+
+月間レート戦を自動で開始する場合は次を使う。TOP100入賞歴は匿名でも無期限公開・取消不可。手書きの得点調整を使う場合は `--adaptive` を追加する。
+
+```powershell
+python duel.py --browser chrome --series
+```
+
+Chrome のサイトデータは `%LOCALAPPDATA%\BimojiDuel\chrome` に保存する。普段の Chrome、Tor、旧 `chromium` とは別のプロフィールで、ログインやレートは移行しない。終了後もデータが残るため、端末を共有する場合は注意する。同じプロフィールを同時に二重起動しない。
+
 ## Windows で Tor Browser から参加する
 
-`duel.py` と `series_report.py` は対戦時に Tor Browser 本体を起動する。Chrome や Chromium、通常の Firefox には切り替えない。
+`--browser tor` を指定するか、ブラウザの指定を省略する。
 [公式配布元](https://www.torproject.org/download/)から **対戦専用** の Tor Browser を別フォルダにインストールし、起動中の Tor Browser は閉じておく。公式の[署名確認手順](https://support.torproject.org/tor-browser/getting-started/verifying-tor-browser/)も参照。
 PowerShell でリポジトリの直下から次を実行する。
 
@@ -209,7 +236,7 @@ Windows では起動時の「対戦用の描画経路」の末尾が `site-windo
 
 ## Windows で続けて対戦する
 
-上記の Tor Browser の準備と接続確認を終えてから、同じ PowerShell で次を実行する。
+選んだブラウザの接続確認を終えてから、同じ PowerShell で次を実行する。以下の例は Tor を使う。Chrome の場合は各対戦コマンドに `--browser chrome` を追加する。
 
 ```powershell
 Set-Location "$HOME\AI\first_repositry"

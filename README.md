@@ -1,6 +1,6 @@
 # 美文字のマウス描画実験
 
-対戦は [専用の Tor Browser](docs/duel.md) で行います。旧 Chromium のレートは自動移行されません。最初に `python duel.py --check` で接続を確認してください。 `python duel.py --series` で初戦から確認入力なしで自動連戦します。10試合で終了するには `--matches 10` を追加します。戦績の確認は `python duel.py --stats` です。
+対戦は [Tor Browser と Google Chrome](docs/duel.md) を選べます。既定は Tor です。Chrome では `python duel.py --browser chrome --check` で接続確認、`python duel.py --browser chrome --series` で連戦します。Chrome は Tor を経由せず、対戦専用のプロフィールを保存します。 `python duel.py --series` で初戦から確認入力なしで自動連戦します。10試合で終了するには `--matches 10` を追加します。戦績の確認は `python duel.py --stats` です。
 
 [配布フォント全1,068字の対戦前練習](docs/site.md) に対応しました。1文字の描画は `python draw.py 学 --profile site --show`、フォント準備後の連続ローカル採点は `python site_practice.py "$BIMOJI_FONT" 学校議` で実行できます。
 
@@ -19,7 +19,7 @@
 従来の `fitted` はサイトのオフライン採点で96.19点と95.80点を記録した設定です。
 
 Python 3.12 と Playwright を使用します。従来の個別設定では「一」「十」「三」「日」「大」「木」「田」「林」「時」「鬱」「議」を一画ずつ描きます。
-以下は従来の個別描画やオフライン採点用です。これらは Chromium を使用します。対戦のみの場合は [Tor Browser の準備](docs/duel.md) を参照してください。
+以下は従来の個別描画やオフライン採点用です。これらは Chromium を使用します。対戦のみの場合は [対戦ブラウザの準備](docs/duel.md) を参照してください。
 
 ```sh
 python -m pip install -r requirements.txt

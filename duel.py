@@ -1,24 +1,60 @@
 """全国対戦用の専用ブラウザと戦績管理"""
 import argparse
+from contextlib import contextmanager
 import re
 import signal
 import time
 from datetime import datetime
 from pathlib import Path
 
-from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout
+from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout, sync_playwright
 
 from adaptive_score import AdaptiveScore, HAND_CATALOG, INITIAL_TARGET, load_handwriting, shape_for_target
 from audit_duel import match_summary
 from draw import SITE, draw
 from duel_history import data_dir, history, new_match, save
-from watch_ratings import INTERVAL, snapshot
+from watch_ratings import INTERVAL, snapshot, fetch as fetch_chrome
 from tor_duel import Page as TorPage, TorError, open_profile
 from site_catalog import duel_catalog, load_duel, route_id
 
 DUEL = SITE + "#duel"
 FIND = "対戦相手を探す"
 RULE_CHANGE = "対戦ルールが変わりました"
+
+
+def browser_option(parser):
+    parser.add_argument("--browser", choices=("tor", "chrome"), default="tor",
+                        help="対戦ブラウザ（既定は tor。chrome は通常回線で接続）")
+
+
+@contextmanager
+def browser_page(browser, root, show):
+    """Never switch browsers or reuse the user's everyday Chrome profile."""
+    if browser == "tor":
+        print("対戦ブラウザ Tor Browser")
+        context = open_profile()
+        try:
+            yield context.pages[0]
+        finally:
+            context.close()
+        return
+    if browser != "chrome":
+        raise ValueError(browser)
+    profile = (root / "chrome").resolve()
+    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+    print("対戦ブラウザ Google Chrome（Tor経由ではありません）", profile)
+    with sync_playwright() as pw:
+        try:
+            context = pw.chromium.launch_persistent_context(
+                user_data_dir=str(profile), channel="chrome", handle_sigint=False,
+                headless=not show, viewport={"width": 900, "height": 960}, locale="ja-JP")
+        except Error as exc:
+            raise SystemExit("Google Chrome を起動できません。インストール状況と"
+                             f"対戦用プロフィールの二重起動を確認してください。{exc}") from None
+        try:
+            yield context.pages[0] if context.pages else context.new_page()
+        finally:
+            context.close()
 
 
 class RulesChanged(Exception):
@@ -136,8 +172,10 @@ def play(page, rows, report, timeout=180):
 
 
 def fetch(context):
-    """Keep the ranking request in the same Tor Browser as the match."""
-    return context.pages[0].rankings()
+    """Keep ranking requests in the selected browser context."""
+    if isinstance(context.pages[0], TorPage):
+        return context.pages[0].rankings()
+    return fetch_chrome(context)
 
 
 def version(page):
@@ -153,7 +191,6 @@ def lobby(page, rated=None):
     if isinstance(page, TorPage):
         page.open_lobby()
     else:
-        # Offline test fixtures use an intercepted Playwright context.
         page.goto("about:blank")
         page.goto(SITE, wait_until="domcontentloaded", timeout=30000)
     page.get_by_text("全国対戦", exact=True).first.click()
@@ -372,6 +409,7 @@ def run_series(page, rows, root, name, matches, goal=None, *, before_match=None,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    browser_option(parser)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--rated-once", action="store_true", help="月間レート戦に1回参加")
     modes.add_argument("--series", action="store_true", help="ブラウザを表示し月間レート戦に自動で連続参加")
@@ -412,7 +450,6 @@ def main():
     if args.rated_once or args.series:
         print("TOP100入賞歴は匿名でも無期限公開・取消不可。試合中の退出は負けになります。")
     show = args.show or args.series
-    print("対戦ブラウザ Tor Browser（旧 Chromium のレートやログインは移行しません）")
     catalog = args.catalog or (HAND_CATALOG if adaptive is not None else duel_catalog())
     loader = load_handwriting if adaptive is not None else load_duel
     rows = loader(catalog)
@@ -421,9 +458,7 @@ def main():
     else:
         print("対戦用の描画経路", catalog, next(iter(rows.values()))["speed"], "px/秒")
     try:
-        context = open_profile()
-        try:
-            page = context.pages[0]
+        with browser_page(args.browser, root, show) as page:
             if args.check:
                 lobby(page)
                 if page.get_by_text(RULE_CHANGE).first.is_visible():
@@ -446,10 +481,8 @@ def main():
                                   before_match=refresh_routes, adaptive=adaptive)
             session(page, rows, root, show=show, name=args.name,
                     rated=not args.practice_once, adaptive=adaptive)
-        finally:
-            context.close()
-    except (TorError, PlaywrightTimeout, OSError) as exc:
-        raise SystemExit(f"Tor Browser での対戦を停止しました。{exc}") from None
+    except (TorError, Error, OSError) as exc:
+        raise SystemExit(f"{args.browser} での対戦を停止しました。{exc}") from None
 
 
 if __name__ == "__main__":

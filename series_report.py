@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import sys
 
-from duel import open_profile, run_series
+from duel import browser_option, browser_page, run_series
 from duel_history import data_dir
 from site_catalog import WINDOWS_CATALOG, load_duel
 
@@ -48,6 +48,7 @@ def scoreboard(report):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    browser_option(p)
     p.add_argument("--require-name", required=True)
     p.add_argument("--initial-rating", type=int)
     p.add_argument("--matches", type=int)
@@ -76,13 +77,10 @@ def main():
         count += 1
         print(f"第{count}戦\n{scoreboard(report)}", file=out, flush=True)
 
-    context = open_profile()
-    try:
+    with browser_page(args.browser, root, True) as page:
         with open(os.devnull, "w") as quiet, redirect_stdout(quiet):
-            run_series(context.pages[0], rows, root, None, args.matches, before_match=prepare,
+            run_series(page, rows, root, None, args.matches, before_match=prepare,
                        after_match=announce)
-    finally:
-        context.close()
 
 
 if __name__ == "__main__":
