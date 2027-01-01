@@ -113,10 +113,62 @@ struct Ink {
     }
 };
 Byte rules[2][256];
+static void initThinningRules() {
+    for (int i = 0; i < 256; i++) {
+        int degree = __builtin_popcount(i), trans = __builtin_popcount(i & ~((i >> 1) | (i << 7)));
+        bool ok = degree >= 2 && degree <= 6 && trans == 1;
+        rules[0][i] = ok && !((i & 16) && (i & 4) && (i & 65));
+        rules[1][i] = ok && !((i & 1) && (i & 64) && (i & 20));
+    }
+}
+
 // Store the baseline after every Zhang-Suen subpass. A changed pixel
 // influences only its eight neighbors during the next subpass.
 struct Skeleton {
     vector<Img> masks;
+    vector<int> sizes;
+    void countInk() {
+        sizes.clear();
+        for (const Img &a : masks)
+            sizes.push_back(count(a.begin(), a.end(), Byte(1)));
+    }
+    // Commit accepted edits only. Each thinning subpass can spread a
+    // difference by one pixel. Track foreground counts to detect the same
+    // convergence pass as a full rebuild, including earlier convergence.
+    void commit(const Img &source, Box box) {
+        for (int y = box.y; y <= box.b; y++)
+            for (int x = box.x; x <= box.r; x++) {
+                int p = 128 * y + x;
+                sizes[0] += int(source[p]) - masks[0][p];
+                masks[0][p] = source[p];
+            }
+        for (size_t j = 1; j < masks.size(); j++) {
+            const Img &prev = masks[j - 1];
+            Img &cur = masks[j];
+            if (box.r >= 0) {
+                box.grow(1);
+                Box next;
+                for (int y = box.y; y <= box.b; y++)
+                    for (int x = box.x; x <= box.r; x++) {
+                        int p = 128 * y + x;
+                        Byte value = prev[p] && !erase(prev, p, (j - 1) & 1);
+                        if (value == cur[p]) continue;
+                        sizes[j] += int(value) - cur[p];
+                        cur[p] = value;
+                        next.add(x, y);
+                    }
+                box = next;
+            }
+            if (j % 2 == 0 && sizes[j] == sizes[j - 2]) {
+                masks.resize(j + 1);
+                sizes.resize(j + 1);
+                return;
+            }
+        }
+        // This edit requires extra subpasses.
+        build(source);
+        countInk();
+    }
     void build(const Img &source) {
         masks.clear();
         masks.push_back(source);
@@ -329,12 +381,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
 #endif
     const double overlapGoal = centerFirst ? .9197 : (varied ? .92003 : .9203);
     constexpr double pairLimit = varied ? .00125 : .00092;
-    for (int i = 0; i < 256; i++) {
-        int degree = __builtin_popcount(i), trans = __builtin_popcount(i & ~((i >> 1) | (i << 7)));
-        bool ok = degree >= 2 && degree <= 6 && trans == 1;
-        rules[0][i] = ok && !((i & 16) && (i & 4) && (i & 65));
-        rules[1][i] = ok && !((i & 1) && (i & 64) && (i & 20));
-    }
+    initThinningRules();
     sx = args[0];
     sy = args[1];
     dots = stamps;
@@ -521,6 +568,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
         for (int p = 0; p < 16384; p++)
             model[p] = ref[p] >= 115;
         gold.build(model);
+        sk.countInk();
         collectErrors();
     }
     size_t fewest = errors.size();
@@ -784,7 +832,7 @@ static double fit_impl(int n, int *lengths, Point *paths, Byte *pixels, Byte *re
             routes[i] = trial;
             if (change.r >= 0) {
                 mask = m;
-                sk.build(mask);
+                sk.commit(mask, change);
                 collectErrors();
                 if (errors.size() < fewest) {
                     fewest = errors.size();
