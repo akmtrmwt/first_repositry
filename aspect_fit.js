@@ -66,7 +66,7 @@
             return {count, labels};
         }
 
-        // Probe short strokes beside gaps of up to four pixels.
+        // Probe short strokes beside gaps of up to five pixels.
         // Only accept a real redraw with the same skeleton and fewer groups.
         function reconnect(base) {
             let {count, labels} = components(base.pixels);
@@ -104,11 +104,11 @@
                 labels = components(base.pixels).labels;
             }
             const scale = Math.max(width, height) / 104;
-            // Enumerate one half of the annulus 2 < distance <= 4.
+            // Enumerate one half of the annulus 2 < distance <= 5.
             // The component test itself still uses radius two.
             // Keep the original search first. A crowded narrow gap must
             // not consume the entire budget for another pair of components.
-            for (const radius of [3, 4]) {
+            for (const radius of [3, 4, 5]) {
                 const steps = [];
                 for (let dy = 0; dy <= radius; dy++) {
                     for (let dx = dy ? -radius : 1; dx <= radius; dx++) {
@@ -122,7 +122,7 @@
                     for (const step of steps) {
                         const q = p + step;
                         if (!(labels[q] > 0) || labels[p] === labels[q]) continue;
-                        const probes = radius === 4 ? 200 : 100;
+                        const probes = radius >= 4 ? 200 : 100;
                         for (let j = 0; j < probes; j++) {
                             if (++attempts > rounds) break positions;
                             const anchor = j % 2 ? p : q;

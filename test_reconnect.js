@@ -60,7 +60,9 @@ assert.equal(repair({paths: crowded, strokeLimit: 5, maxLines: 5, mismatch: true
 
 assert.equal(repair({gap: 4}).lines.length, 2);
 assert.equal(repair({gap: 4, mismatch: true}), null);
-assert.equal(repair({gap: 5}), null);
+assert.equal(repair({gap: 5}).lines.length, 2);
+assert.equal(repair({gap: 5, mismatch: true}), null);
+assert.equal(repair({gap: 6}), null);
 
 // A .26-unit stroke would shrink below the minimum .25-unit input gap.
 const scaled = fit(({wobbleOnly, layers}) => {
