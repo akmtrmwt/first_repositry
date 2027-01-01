@@ -3,6 +3,7 @@ from collections import deque
 from functools import lru_cache
 import json
 import math
+import random
 
 from optimize_ki import samples
 from site_catalog import CHARS, DUEL_SPEED, MAX_DUEL_STROKES, ROOT, route_length, validate
@@ -33,6 +34,30 @@ class AdaptiveScore:
 def box(paths):
     xs, ys = zip(*(p for line in paths for p in line))
     return (max(xs)+min(xs))/2, (max(ys)+min(ys))/2, max(xs)-min(xs), max(ys)-min(ys)
+
+
+def reshape(lines, form):
+    """Smooth interior bends and adjust stroke lengths about their midpoints."""
+    if form == 0:
+        return lines
+    # A single global length change cannot close one crossing while
+    # keeping another pair apart. Vary lengths only, preserving pen order.
+    if form >= 64:
+        rng = random.Random(form)
+        return [reshape([line], rng.choice((4, 5, 5, 6, 7, 8, 9)))[0] for line in lines]
+    smooth, length = divmod(form - 1, 9)
+    blend = smooth * .15
+    factor = 1 + (length - 4) * .035
+    result = []
+    for line in lines:
+        center = [(a+b)/2 for a, b in zip(line[0], line[-1])]
+        stroke = []
+        for i, p in enumerate(line):
+            if 0 < i < len(line)-1:
+                p = [v + blend*((a+b)/2-v) for v, a, b in zip(p, line[i-1], line[i+1])]
+            stroke.append([m+(v-m)*factor for v, m in zip(p, center)])
+        result.append(stroke)
+    return result
 
 
 def handwriting(char, lines, style):
@@ -84,6 +109,17 @@ def handwriting(char, lines, style):
 
 
 HAND_CATALOG = ROOT / "profiles/shape-scores.json"
+CHROME_HAND_CATALOG = ROOT / "profiles/chrome-hand.json"
+
+
+def valid_choice(choice):
+    if not isinstance(choice, list) or len(choice) not in (2, 3):
+        return False
+    style, score = choice[:2]
+    form = choice[2] if len(choice) == 3 else 0
+    return (type(style) is int and -1000 <= style <= 1000
+            and type(score) in (int, float) and 0 <= score <= 99.95
+            and type(form) is int and 0 <= form <= 4095)
 
 
 def load_handwriting(path=HAND_CATALOG):
@@ -98,8 +134,7 @@ def load_handwriting(path=HAND_CATALOG):
                      and all(len(line) >= 2 and all(0 < x < 100 and 0 < y < 100 for x, y in line)
                              for line in lines)
                      and all(any(p != line[0] for p in line[1:]) for line in lines)
-                     and choices and all(isinstance(k, int) and -1000 <= k <= 1000
-                                         and 0 <= score <= 99.95 for k, score in choices))
+                     and choices and all(valid_choice(choice) for choice in choices))
         except (TypeError, ValueError):
             valid = False
         if not valid:
@@ -116,9 +151,12 @@ def shape_for_target(row, target):
     """Use a calibrated handwriting route even at the maximum target."""
     char = row["char"]
     lines, choices = row.get("handwriting") or shape_scores()[char]
-    style, prediction = min(choices, key=lambda pair: (abs(pair[1]-target), abs(pair[0])))
-    result = handwriting(char, lines, style)
+    choice = min(choices, key=lambda item: (abs(item[1]-target), len(item), abs(item[0])))
+    style, prediction = choice[:2]
+    form = choice[2] if len(choice) == 3 else 0
+    result = handwriting(char, reshape(lines, form), style)
     if result is None:
         raise ValueError(f"{char} の手書き経路が描画制限を超えています")
     result["score"] = prediction
+    result["hand_form"] = form
     return result

@@ -57,6 +57,20 @@ class DuelTest(unittest.TestCase):
         self.assertIn("0/2字、最大絶対誤差 0.02点", summary)
         self.assertIn("除外", summary)
 
+    def test_target_summary_keeps_timeout_and_exact_boundary(self):
+        report = dict(target=75, rounds=[
+            dict(index=1, char="木", predicted=76.99, status="clicked"),
+            dict(index=2, char="口", predicted=72.99, status="clicked"),
+            dict(index=3, char="日", status="late")],
+            scores=["1字目「木」 自分 77点", "2字目「口」 自分 72.99点",
+                    "3字目「日」 自分 0.00点"])
+        summary = match_summary(report)
+        self.assertIn("木 75.00 77.00 +2.00", summary)
+        self.assertIn("口 75.00 72.99 -2.01", summary)
+        self.assertIn("日 75.00 0.00 -75.00", summary)
+        self.assertIn("目標±2点以内 1/3字、最大絶対差 75.00点", summary)
+        self.assertIn("誤差0.01点以内 2/2字", summary)
+
     def test_five(self):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"))

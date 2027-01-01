@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from xml.etree.ElementTree import fromstring
 
-from adaptive_score import AdaptiveScore, box, handwriting, load_handwriting, shape_for_target
+from adaptive_score import (AdaptiveScore, CHROME_HAND_CATALOG, box, handwriting, load_handwriting,
+                            shape_for_target, valid_choice)
 from duel import DUEL, play, session
 from handwriting_sheet import sheet, steps
 from tor_duel import Page
@@ -79,6 +80,32 @@ class AdaptiveTest(unittest.TestCase):
             self.assertLessEqual(result["points"], 500, c)
             self.assertLessEqual(result["seconds"], 9, c)
             self.assertTrue(320 <= result["speed"] <= 570, c)
+
+    def test_chrome_writing_order_and_limits(self):
+        rows = load_handwriting(CHROME_HAND_CATALOG)
+        for char, count in zip("一二三十木本口日田持紅", (1, 2, 3, 2, 4, 5, 3, 4, 5, 9, 9)):
+            self.assertEqual(len(rows[char]["handwriting"][0]), count, char)
+        for char, row in rows.items():
+            for target in range(60, 81):
+                gap = min(abs(v[1]-target) for v in row["handwriting"][1])
+                self.assertLessEqual(gap, 2, (char, target))
+        for target in (73, 75, 80):
+            horizontal, vertical, left, right = shape_for_target(rows["木"], target)["paths"]
+            self.assertLess(horizontal[0][0], horizontal[-1][0])
+            self.assertLess(vertical[0][1], vertical[-1][1])
+            self.assertGreater(left[0][0], left[-1][0])
+            self.assertLess(right[0][0], right[-1][0])
+            for char, row in rows.items():
+                result = shape_for_target(row, target)
+                self.assertEqual(result["lines"], len(row["handwriting"][0]), char)
+                self.assertLessEqual(result["points"], 500, char)
+                self.assertLessEqual(result["seconds"], 9, char)
+                self.assertEqual(result["source"], "handwriting")
+                self.assertLessEqual(abs(result["score"]-target), 2, (char, target))
+
+    def test_invalid_form(self):
+        for choice in ([1, 75, -1], [1, 75, 4096], [1, 75, 1.5], [1, 75, 0, 0]):
+            self.assertFalse(valid_choice(choice))
 
     def test_legacy_table_rejected(self):
         with TemporaryDirectory() as tmp:

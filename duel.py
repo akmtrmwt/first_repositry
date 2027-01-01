@@ -9,7 +9,8 @@ from pathlib import Path
 
 from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout, sync_playwright
 
-from adaptive_score import AdaptiveScore, HAND_CATALOG, INITIAL_TARGET, load_handwriting, shape_for_target
+from adaptive_score import (AdaptiveScore, CHROME_HAND_CATALOG, HAND_CATALOG, INITIAL_TARGET,
+                            load_handwriting, shape_for_target)
 from audit_duel import match_summary
 from draw import SITE, draw
 from duel_history import data_dir, history, new_match, save
@@ -123,7 +124,10 @@ def play(page, rows, report, timeout=180):
             if "target" in report:
                 entry["target"] = report["target"]
                 row = shape_for_target(row, report["target"])
-                entry.update(hand_style=row["style"], strokes=row["lines"], speed=row["speed"])
+                entry.update(hand_style=row["style"], hand_form=row["hand_form"],
+                             strokes=row["lines"], speed=row["speed"])
+                if abs(row["score"]-report["target"]) > 2:
+                    print(f"{char} は目標±2点の候補なし。最も近い予測 {row['score']:.2f}点を使用", flush=True)
             entry["estimated"] = row["seconds"]
             if "score" in row:
                 entry["predicted"] = row["score"]
@@ -450,7 +454,8 @@ def main():
     if args.rated_once or args.series:
         print("TOP100入賞歴は匿名でも無期限公開・取消不可。試合中の退出は負けになります。")
     show = args.show or args.series
-    catalog = args.catalog or (HAND_CATALOG if adaptive is not None else duel_catalog())
+    hand_catalog = CHROME_HAND_CATALOG if args.browser == "chrome" else HAND_CATALOG
+    catalog = args.catalog or (hand_catalog if adaptive is not None else duel_catalog())
     loader = load_handwriting if adaptive is not None else load_duel
     rows = loader(catalog)
     if adaptive is not None:

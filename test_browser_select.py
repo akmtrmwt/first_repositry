@@ -38,6 +38,15 @@ class BrowserSelectionTest(unittest.TestCase):
             launch.return_value.close.assert_called_once()
             tor.assert_not_called()
 
+    def test_adaptive_browser_catalog(self):
+        for browser, catalog in (("chrome", duel.CHROME_HAND_CATALOG), ("tor", duel.HAND_CATALOG)):
+            with TemporaryDirectory() as tmp, patch("duel.data_dir", return_value=Path(tmp)), \
+                    patch("duel.browser_page"), patch("duel.run_series"), \
+                    patch("duel.load_handwriting") as load, \
+                    patch("sys.argv", ["duel.py", "--series", "--adaptive", "--browser", browser]):
+                duel.main()
+                load.assert_called_once_with(catalog)
+
     def test_missing_chrome_does_not_switch_to_tor(self):
         with TemporaryDirectory() as tmp, patch("duel.open_profile") as tor, patch("duel.sync_playwright") as chrome:
             launch = chrome.return_value.__enter__.return_value.chromium.launch_persistent_context

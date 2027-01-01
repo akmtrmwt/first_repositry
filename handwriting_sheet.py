@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from adaptive_score import INITIAL_TARGET, load_handwriting, shape_for_target
+from adaptive_score import CHROME_HAND_CATALOG, HAND_CATALOG, INITIAL_TARGET, load_handwriting, shape_for_target
 from optimize_ki import samples
 
 
@@ -74,12 +74,13 @@ def steps(row, target):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", choices=("tor", "chrome"), default="tor")
     parser.add_argument("--chars", default="一二十木今教")
     parser.add_argument("--targets", type=float, nargs="+", default=[INITIAL_TARGET, INITIAL_TARGET + 5, 90])
     parser.add_argument("--steps", action="store_true", help="1字・1目標の書き方を順番に表示")
     parser.add_argument("--output", type=Path, default=Path("handwriting.svg"))
     args = parser.parse_args()
-    rows = load_handwriting()
+    rows = load_handwriting(CHROME_HAND_CATALOG if args.browser == "chrome" else HAND_CATALOG)
     if not args.chars or set(args.chars)-rows.keys() or not all(0 <= t <= 99.95 for t in args.targets):
         parser.error("対象文字と目標点を確認してください")
     if args.steps:
