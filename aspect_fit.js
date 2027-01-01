@@ -55,7 +55,7 @@
             return {count, labels};
         }
 
-        // Probe short strokes beside gaps that close at radius three.
+        // Probe short strokes beside gaps of up to four pixels.
         // Only accept a real redraw with the same skeleton and fewer groups.
         function reconnect(base) {
             let {count, labels} = components(base.pixels);
@@ -93,26 +93,40 @@
                 labels = components(base.pixels).labels;
             }
             const scale = Math.max(width, height) / 104;
-            let attempts = 0;
-            for (let p = 0; p < labels.length; p++) {
-                if (labels[p] <= 0) continue;
-                for (const step of [3, 126, 130, 254, 255, 257, 258, 384]) {
-                    const q = p + step;
-                    if (!(labels[q] > 0) || labels[p] === labels[q]) continue;
-                    for (let j = 0; j < 100; j++) {
-                        if (++attempts > rounds) return null;
-                        const anchor = j % 2 ? p : q;
-                        const angle = j * 2.39996, radius = 3.6 * Math.sqrt(j / 100);
-                        const u = (anchor & 127) - 63.5 + radius * Math.cos(angle);
-                        const v = (anchor >> 7) - 63.5 + radius * Math.sin(angle);
-                        const x = (base.origin[0] + width / 2 + u * scale) / 2.56;
-                        const y = (base.origin[1] + height / 2 + v * scale) / 2.56;
-                        const dx = .16 * Math.cos(3 * angle), dy = .16 * Math.sin(3 * angle);
-                        const dot = [[x-dx, y-dy], [x+dx, y+dy]];
-                        if (!validEdit(dot)) continue;
-                        const trial = evaluate(base.lines.concat([dot]));
-                        if (trial && !trial.errors.length && components(trial.pixels).count < count)
-                            return trial;
+            // Enumerate one half of the annulus 2 < distance <= 4.
+            // The component test itself still uses radius two.
+            // Keep the original search first. A crowded narrow gap must
+            // not consume the entire budget for another pair of components.
+            for (const radius of [3, 4]) {
+                const steps = [];
+                for (let dy = 0; dy <= radius; dy++) {
+                    for (let dx = dy ? -radius : 1; dx <= radius; dx++) {
+                        const d2 = dx * dx + dy * dy;
+                        if (d2 > (radius - 1) ** 2 && d2 <= radius ** 2) steps.push(128 * dy + dx);
+                    }
+                }
+                let attempts = 0;
+                positions: for (let p = 0; p < labels.length; p++) {
+                    if (labels[p] <= 0) continue;
+                    for (const step of steps) {
+                        const q = p + step;
+                        if (!(labels[q] > 0) || labels[p] === labels[q]) continue;
+                        const probes = radius === 4 ? 200 : 100;
+                        for (let j = 0; j < probes; j++) {
+                            if (++attempts > rounds) break positions;
+                            const anchor = j % 2 ? p : q;
+                            const angle = j * 2.39996, radius = 3.6 * Math.sqrt(j / probes);
+                            const u = (anchor & 127) - 63.5 + radius * Math.cos(angle);
+                            const v = (anchor >> 7) - 63.5 + radius * Math.sin(angle);
+                            const x = (base.origin[0] + width / 2 + u * scale) / 2.56;
+                            const y = (base.origin[1] + height / 2 + v * scale) / 2.56;
+                            const dx = .16 * Math.cos(3 * angle), dy = .16 * Math.sin(3 * angle);
+                            const dot = [[x-dx, y-dy], [x+dx, y+dy]];
+                            if (!validEdit(dot)) continue;
+                            const trial = evaluate(base.lines.concat([dot]));
+                            if (trial && !trial.errors.length && components(trial.pixels).count < count)
+                                return trial;
+                        }
                     }
                 }
             }
@@ -233,6 +247,9 @@
                         x + dxLine + strength*(x-u)*(sx-1),
                         y + dyLine + strength*(y-v)*(sy-1)
                     ]);
+                    // A shrinking edit can collapse a short stroke into a
+                    // single input. Try the next strength before giving up.
+                    if (!validEdit(candidate)) continue;
                     const {wobble} = render({char, strokes: [sampled(candidate)], wobbleOnly: true});
                     if (wobble < least) {
                         bestLine = candidate;
@@ -240,7 +257,7 @@
                     }
                     if (!least) break;
                 }
-                return bestLine;
+                return bestLine ?? line;
             }) : paths.map(line => line.map(([x, y]) => [
                 (cx + dx + (x*2.56-cx)*sx) / 2.56,
                 (cy + dy + (y*2.56-cy)*sy) / 2.56

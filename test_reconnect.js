@@ -4,11 +4,13 @@ const fs = require("node:fs");
 const source = fs.readFileSync(__dirname + "/aspect_fit.js", "utf8");
 const fit = eval(source.replace("/* SEARCH */", "mockSearch"));
 
-function raster(join, size = 32) {
+function raster(join, size = 32, gap = 3) {
     const pixels = new Uint8Array(128 * 128);
     const start = 128 * 50 + 20;
     pixels.fill(115, start, start + 32);
-    pixels.fill(115, start + 34, start + 34 + size);
+    const right = start + 31 + gap;
+    pixels.fill(115, right, right + size);
+    if (join) pixels.fill(115, start + 32, right);
     pixels[start + 32] = join ? 115 : 114;
     return {pixels, origin: [40, 40], bounds: [176, 176]};
 }
@@ -16,8 +18,9 @@ function raster(join, size = 32) {
 function mockSearch(render, options) {
     return options.graph.fitAspect({
         ref: raster(!options.splitModel),
+        layers: {},
         sampled: line => line,
-        validEdit: () => true,
+        validEdit: options.validEdit ?? (() => true),
         fits: lines => lines.length <= options.maxLines,
         crossings: () => [1],
         features: path => path.mismatch ? [10, 11] : [10],
@@ -29,7 +32,7 @@ function repair(overrides = {}) {
         bounds: [176, 176], strokeLimit: 80, rounds: 10, repairCrossings: true, ...overrides};
     return fit(({strokes}) => {
         const added = strokes.some(line => !options.paths.includes(line));
-        const path = raster(added, options.size);
+        const path = raster(added, options.size, options.gap);
         if (options.essential && strokes.length < options.paths.length) path.mismatch = true;
         if (options.mismatch && added) path.mismatch = true;
         return {path, wobble: 0};
@@ -54,3 +57,19 @@ const freed = repair({paths: crowded, strokeLimit: 5, maxLines: 5});
 assert.equal(freed.lines.length, 3);
 assert.equal(freed.lines.filter(line => crowded.includes(line)).length, 2);
 assert.equal(repair({paths: crowded, strokeLimit: 5, maxLines: 5, mismatch: true}), null);
+
+assert.equal(repair({gap: 4}).lines.length, 2);
+assert.equal(repair({gap: 4, mismatch: true}), null);
+assert.equal(repair({gap: 5}), null);
+
+// A .26-unit stroke would shrink below the minimum .25-unit input gap.
+const scaled = fit(({wobbleOnly, layers}) => {
+    if (wobbleOnly) return {wobble: 0};
+    const path = raster(true);
+    path.bounds = layers === undefined ? [190, 190] : [176, 176];
+    return {path, wobble: 0};
+}, {char: "幼", paths: [[[10, 20], [10.26, 20]]], maxLines: 1,
+    bounds: [176, 176], variant: 1, rounds: 0, scaleStrokes: true,
+    validEdit: line => line[1][0] - line[0][0] >= .25});
+assert.ok(scaled);
+assert.ok(scaled.lines[0][1][0] - scaled.lines[0][0][0] >= .25);
