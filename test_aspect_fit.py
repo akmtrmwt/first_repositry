@@ -213,6 +213,25 @@ class AspectFitTest(unittest.TestCase):
         self.assertEqual((opts["pointLimit"], opts["strokeLimit"], opts["limit"]), (500, 80, 9))
         self.assertEqual(propose.call_args.kwargs["guide_pixels"].tobytes(), mask)
 
+    @patch("aspect_fit.skeleton_distance", return_value=(0, [179, 168]))
+    @patch("aspect_fit.check")
+    def test_transfer_polishes_exact_guide_and_retries_low_score(self, check, distance):
+        mask = bytearray(128*128)
+        mask[50*128+96] = 255
+        fit.fit.render_path.return_value = {"pixels": fit.base64.b64encode(mask)}
+        self.handle.evaluate.side_effect = [
+            dict(lines=["a"]), None, None, dict(lines=["b"]), None, dict(lines=["ink"])]
+        winner = dict(self.row, score=99.95)
+        check.side_effect = [self.row, self.row, self.row, self.row, winner]
+        result = fit.transfer_centerline(self.handle, self.row, [179, 168], 99.95, 100, 80, 123)
+        self.assertIs(result, winner)
+        options = [call.args[1] for call in self.handle.evaluate.call_args_list]
+        self.assertTrue(all(opt["guidePixels"] == [50*128+96] for opt in options))
+        self.assertTrue(options[1]["repairCrossings"])
+        self.assertTrue(options[2]["matchInk"])
+        self.assertNotEqual(options[0]["variant"], options[3]["variant"])
+        self.assertEqual(check.call_args.args[-1], ["ink"])
+
     @patch("aspect_fit.check", return_value=None)
     def test_transfer_rejects_invalid_routes(self, check):
         fit.fit.render_path.return_value = {"pixels": fit.base64.b64encode(bytes(128*128))}

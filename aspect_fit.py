@@ -291,13 +291,20 @@ def transfer_centerline(handle, row, bounds, goal, rounds, polish, seed):
                 errors, source = candidate
         if best["score"] >= goal:
             break
-        if errors <= 3 and polish:
+        if not errors and polish:
+            # Matching the guide can still leave gaps or insufficient ink overlap.
+            # Keep that guide during repair, but score against the real reference.
+            repair = dict(opts, polish=True, variant=variant,
+                          guidePixels=np.flatnonzero(target).tolist())
+            best = finish_skeleton(handle, best, dict(lines=source["paths"], remaining=0),
+                                   repair, goal, polish)
+        elif errors <= 3 and polish:
             repaired = handle.evaluate(SCRIPT, dict(opts, paths=source["paths"], polish=True,
                                                     repairCrossings=True, keepCenterline=True,
                                                     variant=variant, rounds=polish))
             if repaired:
                 assess(repaired["lines"])
-        if best["score"] >= goal or not errors:
+        if best["score"] >= goal or (not errors and not polish):
             break
     return best
 

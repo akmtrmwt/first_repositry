@@ -171,3 +171,7 @@ python aspect_fit.py --catalog runs/transfer-example/before.jsonl \
   --library runs/transfer-example/search.so --root runs/transfer-example/results \
   --goal 99.95 --chars 片 --transfer-centerline 166 181 --seed 1035841 --rounds 13700 --polish 700
 ```
+
+中心線が一致しても得点が足りないときは、`--polish` が正なら、転写元の中心線を保ちながら線の分断を補修し、インクの重なりを調整してから再度分断を確認する。調整後も目標に届かなければ、初期経路の拡大方法を変えて最大5回試す。各段階で通常の採点器で評価し、最良の経路を残す。
+
+上のコマンドで `--chars 橋 --transfer-centerline 179 168`、`--polish 2320` に変更した例では、元の経路が99.94点、サイズ変更後に中心線だけが一致した時点では99.81点、補修後は99.95点になった。同じ設定で「穀」は175×165画素、「谷」は179×167画素で99.95点に到達した。
