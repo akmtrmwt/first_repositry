@@ -46,6 +46,29 @@ class AspectFitTest(unittest.TestCase):
                                  scale_strokes=True), self.row)
         check.assert_called_once_with(self.handle, "今", ["bad"])
 
+    @patch("aspect_fit.check")
+    def test_ink_polish_can_require_a_second_crossing_repair(self, check):
+        self.handle.evaluate.side_effect = [dict(lines=[i]) for i in (1, 2, 3)]
+        winner = dict(self.row, score=99.95)
+        check.side_effect = [dict(self.row, score=s) for s in (98.91, 99.71, 99.57)] + [winner]
+        result = fit.finish_skeleton(self.handle, self.row, dict(lines=[0], remaining=0),
+                                     dict(char="今"), 99.95, 1100)
+        self.assertIs(result, winner)
+        params = [call.args[1] for call in self.handle.evaluate.call_args_list]
+        self.assertEqual([p["paths"] for p in params], [[0], [1], [2]])
+        self.assertTrue(params[0]["repairCrossings"])
+        self.assertTrue(params[1]["matchInk"])
+        self.assertTrue(params[2]["repairCrossings"])
+
+    @patch("aspect_fit.check")
+    def test_ink_polish_keeps_prior_gain_when_replay_fails(self, check):
+        self.handle.evaluate.side_effect = [None, dict(lines=["bad"])]
+        improved = dict(self.row, score=99.90)
+        check.side_effect = [improved, None]
+        result = fit.finish_skeleton(self.handle, self.row, dict(lines=[0], remaining=0),
+                                     dict(char="今"), 99.95, 1100)
+        self.assertIs(result, improved)
+
     def setUp(self):
         self.row = dict(char="今", score=99.75, lines=11, points=263, paths=[[[5, 5], [25, 25]]])
         self.ref = dict(bounds=[180, 176])

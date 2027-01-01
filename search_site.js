@@ -810,7 +810,7 @@
     // Let the isolated-stroke search use exactly the same sampler and thinning rules.
     if (typeof graph?.fitComponent === "function") return graph.fitComponent(samples, features);
     if (typeof graph?.fitAspect === "function")
-        return graph.fitAspect({ref, features, sampled, fits, validEdit, layers, crossings});
+        return graph.fitAspect({ref, features, sampled, fits, validEdit, layers, crossings, rasterScorer});
     let best=evaluate(paths);
     if (splitStrokes) {
         // Standard splits share one endpoint. In overlap mode we can move the

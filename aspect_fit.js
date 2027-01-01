@@ -5,7 +5,7 @@
     const {char, paths, polish, variant, rounds, strokeLimit, bounds: [width, height]} = options;
     return search(render, {...options, graph: {fitAspect}});
 
-    function fitAspect({ref, features, sampled, fits, validEdit, layers, crossings}) {
+    function fitAspect({ref, features, sampled, fits, validEdit, layers, crossings, rasterScorer}) {
         const gold = features(ref, null, true);
         const target = new Uint8Array(128 * 128);
         for (const p of gold) target[p] = 1;
@@ -25,7 +25,7 @@
                 if (!target[p]) errors.push(p);
             }
             for (const p of gold) if (!hits[p]) errors.push(p);
-            return {lines, errors, origin: path.origin, pixels: path.pixels};
+            return {lines, errors, origin: path.origin, bounds: path.bounds, pixels: path.pixels};
         }
 
         // Use the same crossing counts as the main search.
@@ -74,6 +74,44 @@
             }
             return value < start ? {lines: current.lines, start, ratio: value} : null;
         }
+        // Rule 6 still discounts an exact skeleton if ink overlap is low.
+        // Move nearby controls together, retaining the exact crop and thinning.
+        function matchInk() {
+            const metric = rasterScorer();
+            const owners = paths.flatMap((line, i) => line.map((_, j) => [i, j]));
+            let lines = paths;
+            if (layers) layers.base = new Set(paths.map(sampled));
+            const baseline = evaluate(paths);
+            if (!baseline || baseline.errors.length || !owners.length) return null;
+            let previous = baseline;
+            const start = metric(previous);
+            let quality = start;
+            for (let t = 0; t < rounds && quality < .92005; t++) {
+                const [i, j] = pick(owners);
+                const line = lines[i], edit = line.slice();
+                const span = t % 4 === 0 ? 0 : 1 + Math.floor(rand()*3);
+                const angle = rand()*2*Math.PI, distance = .033 + .45*rand()*rand();
+                const dx = distance*Math.cos(angle), dy = distance*Math.sin(angle);
+                for (let k = Math.max(0, j-span); k <= Math.min(line.length-1, j+span); k++) {
+                    const f = (1-Math.abs(k-j)/(span+1)) * (t % 5 === 0 && k !== j ? -.6 : 1);
+                    edit[k] = [line[k][0]+dx*f, line[k][1]+dy*f];
+                }
+                if (!validEdit(edit)) continue;
+                const next = lines.slice();
+                next[i] = edit;
+                const trial = evaluate(next);
+                if (!trial || trial.errors.length ||
+                    trial.origin.some((x, k) => x !== baseline.origin[k])) continue;
+                const score = metric(trial, previous);
+                if (score <= quality) continue;
+                quality = score;
+                previous = trial;
+                lines = next;
+                if (layers) layers.base = new Set(lines.map(sampled));
+            }
+            return quality > start ? {lines, start, quality} : null;
+        }
+        if (options.matchInk) return matchInk();
         if (options.repairCrossings) return repair(paths);
 
         const actual = render({char, strokes: paths.map(sampled), pathOnly: true}).path;

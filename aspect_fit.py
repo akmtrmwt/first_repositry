@@ -72,6 +72,37 @@ def rebalance(handle, row, candidates, goal, seed):
     return best
 
 
+def finish_skeleton(handle, best, trial, opts, goal, rounds):
+    """Recheck every change with the full scorer, including placement and ink."""
+    paths = trial["lines"]
+    candidate = check(handle, opts["char"], paths)
+    if not candidate:
+        return best
+    if candidate["score"] > best["score"]:
+        best = candidate
+    if best["score"] >= goal or trial["remaining"] or not rounds:
+        return best
+
+    # Adjusting coverage can introduce new crossings on an unchanged skeleton.
+    for mode in ("repairCrossings", "matchInk", "repairCrossings"):
+        params = dict(opts, paths=paths, rounds=rounds)
+        params[mode] = True
+        updated = handle.evaluate(SCRIPT, params)
+        if not updated:
+            if mode == "matchInk":
+                break
+            continue
+        candidate = check(handle, opts["char"], updated["lines"])
+        if not candidate:
+            break
+        paths = updated["lines"]
+        if candidate["score"] > best["score"]:
+            best = candidate
+        if best["score"] >= goal:
+            break
+    return best
+
+
 def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=826591,
            *, multi_start=False, scale_strokes=False):
     char = row["char"]
@@ -90,18 +121,14 @@ def refine(handle, row, reference, goal=99.90, rounds=8800, polish=4900, seed=82
             trial = handle.evaluate(SCRIPT, opts)
             if not trial:
                 continue
-            candidate = check(handle, char, trial["lines"])
-            if candidate and candidate["score"] > best["score"]:
-                best = candidate
+            best = finish_skeleton(handle, best, trial, opts, goal, polish)
             if best["score"] >= goal:
                 break
             if trial["remaining"] and polish:
                 extra = handle.evaluate(SCRIPT, dict(opts, paths=trial["lines"], polish=True,
                                                      variant=variant + 17111, rounds=polish))
                 if extra:
-                    candidate = check(handle, char, extra["lines"])
-                    if candidate and candidate["score"] > best["score"]:
-                        best = candidate
+                    best = finish_skeleton(handle, best, extra, opts, goal, polish)
             if best["score"] >= goal:
                 break
         return best
