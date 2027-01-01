@@ -7,7 +7,7 @@ from xml.etree.ElementTree import fromstring
 
 from adaptive_score import (AdaptiveScore, CHROME_HAND_CATALOG, box, handwriting, load_handwriting,
                             shape_for_target, valid_choice)
-from duel import DUEL, play, session
+from duel import DUEL, main, play, session
 from handwriting_sheet import sheet, steps
 from tor_duel import Page
 from optimize_ki import samples
@@ -15,6 +15,40 @@ from site_catalog import CHARS, WINDOWS_CATALOG, route_id, validate
 
 
 class AdaptiveTest(unittest.TestCase):
+    def test_custom_start_adjusts_after_three_games(self):
+        state = AdaptiveScore(82.5)
+        for result in ("負け", "勝ち", "負け"):
+            state.record(result)
+        self.assertEqual(state.target, 87.5)
+        for _ in range(3):
+            state.record("勝ち")
+        self.assertEqual(state.target, 85.5)
+
+    @patch("duel.data_dir", return_value=Path("unused"))
+    @patch("duel.load_handwriting", return_value={})
+    @patch("duel.browser_page")
+    @patch("duel.run_series")
+    @patch("duel.session")
+    def test_adaptive_cli(self, practice, series, browser, load, data_dir):
+        for options, expected, call in [
+                (["--series", "--adaptive", "--matches", "1"], 75, series),
+                (["--series", "--browser", "chrome", "--adaptive", "82.5"], 82.5, series),
+                (["--practice-once", "--adaptive", "0"], 0, practice),
+                (["--practice-once", "--adaptive", "99.95"], 99.95, practice)]:
+            with self.subTest(options=options), patch("sys.argv", ["duel.py", *options]):
+                main()
+                self.assertEqual(call.call_args.kwargs["adaptive"].target, expected)
+
+    @patch("duel.data_dir")
+    @patch("sys.stderr")
+    def test_invalid_adaptive_cli(self, stderr, data_dir):
+        for arg in ("-1", "99.96", "nan", "inf", "abc"):
+            with self.subTest(arg=arg), patch("sys.argv", ["duel.py", "--series", "--adaptive", arg]):
+                with self.assertRaises(SystemExit) as error:
+                    main()
+                self.assertEqual(error.exception.code, 2)
+        data_dir.assert_not_called()
+
     def test_sliding_window(self):
         state = AdaptiveScore()
         for verdict, expected in zip(

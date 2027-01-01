@@ -13,8 +13,10 @@ INITIAL_TARGET = 75
 
 
 class AdaptiveScore:
-    def __init__(self):
-        self.target = INITIAL_TARGET
+    def __init__(self, initial_target=INITIAL_TARGET):
+        if not 0 <= initial_target <= 99.95:
+            raise ValueError("--adaptive の初期点は0〜99.95で指定してください")
+        self.target = initial_target
         self.recent = deque(maxlen=3)
 
     def record(self, verdict):

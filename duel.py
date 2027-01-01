@@ -420,8 +420,8 @@ def main():
     modes.add_argument("--practice-once", action="store_true", help="レートに影響しない練習対戦を1回")
     modes.add_argument("--check", action="store_true", help="全国対戦画面の更新と確認のみ。申込なし")
     modes.add_argument("--stats", action="store_true", help="戦績を表示しCSVを再出力")
-    parser.add_argument("--adaptive", action="store_true",
-                        help=f"一筆ずつ一定速度で描き、1字{INITIAL_TARGET}点から直近3試合の2敗以上で+5点、3連勝で−2点")
+    parser.add_argument("--adaptive", nargs="?", type=float, const=INITIAL_TARGET, metavar="初期点",
+                        help=f"1字の初期目標（0〜99.95、省略時{INITIAL_TARGET}点）。一筆ずつ描き、直近3試合の2敗以上で+5点、3連勝で−2点")
     parser.add_argument("--matches", type=int, help="--series の試合数上限（省略時は無制限）")
     parser.add_argument("--name", help="試合終了後に保存する月間ランキング名")
     parser.add_argument("--show", action="store_true")
@@ -430,9 +430,14 @@ def main():
     parser.add_argument("--wait-overtake", action="store_true", help="抜かれたら連戦し、上回ったら監視に戻る")
     parser.add_argument("--require-name", help="既存の月間ランキング名が一致する場合だけ連戦する")
     args = parser.parse_args()
-    if args.adaptive and not (args.series or args.practice_once):
-        parser.error("--adaptive は --series または --practice-once と併用してください")
-    adaptive = AdaptiveScore() if args.adaptive else None
+    adaptive = None
+    if args.adaptive is not None:
+        if not (args.series or args.practice_once):
+            parser.error("--adaptive は --series または --practice-once と併用してください")
+        try:
+            adaptive = AdaptiveScore(args.adaptive)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.until_above is not None and (not args.series or not args.until_above.strip()):
         parser.error("--until-above は --series と空でない相手名を指定してください")
     if args.wait_overtake and not args.until_above:
