@@ -340,6 +340,8 @@ def session(page, rows, root, *, series=False, show=False, name=None, rated=True
         report = dict(start=datetime.now().astimezone().isoformat(), rated=rated, rounds=[])
         if adaptive is not None:
             report["target"] = adaptive.target
+            if adaptive.win_rate is not None:
+                report["win_rate_goal"] = adaptive.win_rate
             print(f"今回の目標 1字 {adaptive.target:.2f}点", flush=True)
         try:
             result = enter_match(page, rows, report, rated, stopping, goal)
@@ -424,6 +426,8 @@ def main():
     modes.add_argument("--stats", action="store_true", help="戦績を表示しCSVを再出力")
     parser.add_argument("--adaptive", nargs="?", type=float, const=INITIAL_TARGET, metavar="初期点",
                         help=f"1字の初期目標（0〜99.95、省略時{INITIAL_TARGET}点）。一筆ずつ描き、直近3試合の2敗以上で+3点、3連勝で−2点")
+    parser.add_argument("--win-rate", type=int, metavar="目標勝率",
+                        help="--adaptive の調整を勝率指定に切り替えます（1〜99％の整数）。82なら勝ち−0.45点、負け＋2.05点")
     parser.add_argument("--matches", type=int, help="--series の試合数上限（省略時は無制限）")
     parser.add_argument("--name", help="試合終了後に保存する月間ランキング名")
     parser.add_argument("--show", action="store_true")
@@ -433,11 +437,13 @@ def main():
     parser.add_argument("--require-name", help="既存の月間ランキング名が一致する場合だけ連戦する")
     args = parser.parse_args()
     adaptive = None
+    if args.win_rate is not None and args.adaptive is None:
+        parser.error("--win-rate には --adaptive が必要です")
     if args.adaptive is not None:
         if not (args.series or args.practice_once):
             parser.error("--adaptive は --series または --practice-once と併用してください")
         try:
-            adaptive = AdaptiveScore(args.adaptive)
+            adaptive = AdaptiveScore(args.adaptive, win_rate=args.win_rate)
         except ValueError as exc:
             parser.error(str(exc))
     if args.until_above is not None and (not args.series or not args.until_above.strip()):

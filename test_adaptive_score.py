@@ -15,6 +15,30 @@ from site_catalog import CHARS, WINDOWS_CATALOG, route_id, validate
 
 
 class AdaptiveTest(unittest.TestCase):
+    def test_win_rate(self):
+        state = AdaptiveScore(90, win_rate=82)
+        for verdict, expected in zip(["勝ち！", "負け", "引き分け", "中止", "不明", "負け"],
+                                     [89.55, 91.60, 91.60, 91.60, 91.60, 93.65]):
+            state.record(verdict)
+            self.assertEqual(state.target, expected)
+        for initial, result, expected in [(99, "負け", 99.95), (0.1, "勝ち", 0)]:
+            state = AdaptiveScore(initial, win_rate=82)
+            state.record(result)
+            self.assertEqual(state.target, expected)
+        for rate in [0, 100]:
+            with self.assertRaises(ValueError):
+                AdaptiveScore(win_rate=rate)
+
+    def test_win_rate_balance(self):
+        state = AdaptiveScore(85, win_rate=82)
+        for _ in range(9):
+            state.record("負け")
+            for _ in range(4):
+                state.record("勝ち")
+        for _ in range(5):
+            state.record("勝ち")
+        self.assertEqual(state.target, 85)
+
     def test_custom_start_adjusts_after_three_games(self):
         state = AdaptiveScore(82.5)
         for result in ("負け", "勝ち", "負け"):
@@ -33,11 +57,13 @@ class AdaptiveTest(unittest.TestCase):
         for options, expected, call in [
                 (["--series", "--adaptive", "--matches", "1"], 75, series),
                 (["--series", "--browser", "chrome", "--adaptive", "82.5"], 82.5, series),
+                (["--series", "--adaptive", "85", "--win-rate", "82"], 85, series),
                 (["--practice-once", "--adaptive", "0"], 0, practice),
                 (["--practice-once", "--adaptive", "99.95"], 99.95, practice)]:
             with self.subTest(options=options), patch("sys.argv", ["duel.py", *options]):
                 main()
                 self.assertEqual(call.call_args.kwargs["adaptive"].target, expected)
+                self.assertEqual(call.call_args.kwargs["adaptive"].win_rate, 82 if "--win-rate" in options else None)
 
     @patch("duel.data_dir")
     @patch("sys.stderr")

@@ -13,9 +13,12 @@ INITIAL_TARGET = 75
 
 
 class AdaptiveScore:
-    def __init__(self, initial_target=INITIAL_TARGET):
+    def __init__(self, initial_target=INITIAL_TARGET, *, win_rate=None):
         if not 0 <= initial_target <= 99.95:
             raise ValueError("--adaptive の初期点は0〜99.95で指定してください")
+        if win_rate is not None and not 1 <= win_rate <= 99:
+            raise ValueError("--win-rate は1〜99の範囲で指定してください")
+        self.win_rate = win_rate
         self.target = initial_target
         self.recent = deque(maxlen=3)
 
@@ -26,7 +29,12 @@ class AdaptiveScore:
         if result is None:
             return
         self.recent.append(result)
-        if len(self.recent) == 3:
+        if self.win_rate is not None:
+            # With a win fraction p, mean change is 2.5 * (goal - p).
+            if result != "引き分け":
+                delta = 2.5 * (self.win_rate / 100 - int(result == "勝ち"))
+                self.target = min(99.95, max(0, round(self.target + delta, 6)))
+        elif len(self.recent) == 3:
             if self.recent.count("負け") >= 2:
                 self.target = min(99.95, self.target + 3)
             elif self.recent.count("勝ち") == 3:
