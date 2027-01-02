@@ -28,7 +28,7 @@ class AdaptiveScore:
         self.recent.append(result)
         if len(self.recent) == 3:
             if self.recent.count("負け") >= 2:
-                self.target = min(99.95, self.target + 5)
+                self.target = min(99.95, self.target + 3)
             elif self.recent.count("勝ち") == 3:
                 self.target = max(0, self.target - 2)
 

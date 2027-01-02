@@ -423,7 +423,7 @@ def main():
     modes.add_argument("--check", action="store_true", help="全国対戦画面の更新と確認のみ。申込なし")
     modes.add_argument("--stats", action="store_true", help="戦績を表示しCSVを再出力")
     parser.add_argument("--adaptive", nargs="?", type=float, const=INITIAL_TARGET, metavar="初期点",
-                        help=f"1字の初期目標（0〜99.95、省略時{INITIAL_TARGET}点）。一筆ずつ描き、直近3試合の2敗以上で+5点、3連勝で−2点")
+                        help=f"1字の初期目標（0〜99.95、省略時{INITIAL_TARGET}点）。一筆ずつ描き、直近3試合の2敗以上で+3点、3連勝で−2点")
     parser.add_argument("--matches", type=int, help="--series の試合数上限（省略時は無制限）")
     parser.add_argument("--name", help="試合終了後に保存する月間ランキング名")
     parser.add_argument("--show", action="store_true")

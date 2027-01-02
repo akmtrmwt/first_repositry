@@ -19,10 +19,10 @@ class AdaptiveTest(unittest.TestCase):
         state = AdaptiveScore(82.5)
         for result in ("負け", "勝ち", "負け"):
             state.record(result)
-        self.assertEqual(state.target, 87.5)
+        self.assertEqual(state.target, 85.5)
         for _ in range(3):
             state.record("勝ち")
-        self.assertEqual(state.target, 85.5)
+        self.assertEqual(state.target, 83.5)
 
     @patch("duel.data_dir", return_value=Path("unused"))
     @patch("duel.load_handwriting", return_value={})
@@ -53,7 +53,7 @@ class AdaptiveTest(unittest.TestCase):
         state = AdaptiveScore()
         for verdict, expected in zip(
                 ["負け", "負け", "対戦中止", "勝ち！", "負け", "勝ち！", "勝ち！", "勝ち！", "勝ち！"],
-                [75, 75, 75, 80, 85, 85, 85, 83, 81]):
+                [75, 75, 75, 78, 81, 81, 81, 79, 77]):
             state.record(verdict)
             self.assertEqual(state.target, expected)
 
@@ -67,7 +67,7 @@ class AdaptiveTest(unittest.TestCase):
         state = AdaptiveScore()
         for result in ["負け", "引き分け", "不明", "負け"]:
             state.record(result)
-        self.assertEqual(state.target, 80)
+        self.assertEqual(state.target, 78)
         for _ in range(50):
             state.record("負け")
         self.assertEqual(state.target, 99.95)
@@ -209,6 +209,6 @@ class AdaptiveTest(unittest.TestCase):
 
         with TemporaryDirectory() as temp, patch("duel.lobby"), patch("duel.enter_match", match):
             session(page, {}, Path(temp), series=True, matches=4, adaptive=AdaptiveScore())
-            self.assertEqual(targets, [75, 75, 75, 80])
+            self.assertEqual(targets, [75, 75, 75, 78])
             last = sorted(Path(temp).glob("matches/*/result.json"))[-1]
-            self.assertEqual(json.loads(last.read_text(encoding="utf8"))["next_target"], 80)
+            self.assertEqual(json.loads(last.read_text(encoding="utf8"))["next_target"], 78)
